@@ -55,6 +55,7 @@ function loadInitialItems(): CartItem[] {
 export const useCartStore = defineStore('cart', () => {
   const items = ref<CartItem[]>(loadInitialItems())
   const isOpen = ref(false)
+  const cardSenderItems = ref<CartItem[] | null>(null)
   const customerName = ref('')
   const orderNote = ref('')
   const toastMessage = ref<string | null>(null)
@@ -176,9 +177,24 @@ export const useCartStore = defineStore('cart', () => {
     isOpen.value = false
   }
 
+  function openCardSender(targetItems?: CartItem[]) {
+    const source = targetItems && targetItems.length > 0 ? targetItems : items.value
+    if (source.length === 0) return
+    cardSenderItems.value = source.map((entry) => ({
+      product: entry.product,
+      quantity: entry.quantity,
+    }))
+    isOpen.value = false
+  }
+
+  function closeCardSender() {
+    cardSenderItems.value = null
+  }
+
   return {
     items,
     isOpen,
+    cardSenderItems,
     customerName,
     orderNote,
     toastMessage,
@@ -197,6 +213,8 @@ export const useCartStore = defineStore('cart', () => {
     clearCart,
     openCart,
     closeCart,
+    openCardSender,
+    closeCardSender,
     dismissToast,
   }
 })

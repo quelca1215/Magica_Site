@@ -4,14 +4,7 @@ import { gsap, prefersReducedMotion } from '@/composables/useGsap'
 import { CATEGORY_MAP } from '@/data/products'
 import { useCartStore } from '@/stores/cart'
 import type { Product } from '@/types/catalog'
-import { generateOrderCardBlob, shareOrDownloadOrderCard } from '@/utils/orderCardCanvas'
-import {
-  buildSingleProductMessage,
-  buildWhatsAppBusinessProductUrl,
-  buildWhatsAppUrl,
-  formatPrice,
-  resolveStoreWhatsAppPhone,
-} from '@/utils/whatsapp'
+import { formatPrice } from '@/utils/whatsapp'
 
 interface Props {
   product: Product | null
@@ -28,35 +21,17 @@ const emit = defineEmits<{
 
 const cart = useCartStore()
 const quantity = ref(1)
-const isSharingCard = ref(false)
 const panelRef = ref<HTMLElement | null>(null)
 let modalCtx: gsap.Context | undefined
 
 const category = computed(() => (props.product ? CATEGORY_MAP[props.product.type] : null))
 
-const waBusinessProductUrl = computed(() =>
-  props.product ? buildWhatsAppBusinessProductUrl(props.product) : null,
-)
-
-const directWhatsAppUrl = computed(() => {
-  if (!props.product) return '#'
-  return buildWhatsAppUrl(
-    resolveStoreWhatsAppPhone(),
-    buildSingleProductMessage(props.product, quantity.value),
-  )
-})
-
-async function shareProductCard() {
-  if (!props.product || isSharingCard.value) return
-  isSharingCard.value = true
-  try {
-    const items = [{ product: props.product, quantity: quantity.value }]
-    const total = props.product.price * quantity.value
-    const blob = await generateOrderCardBlob(items, total)
-    await shareOrDownloadOrderCard(blob, buildSingleProductMessage(props.product, quantity.value))
-  } finally {
-    isSharingCard.value = false
-  }
+function sendSingleProductCard() {
+  if (!props.product) return
+  const targetProduct = props.product
+  const targetQty = quantity.value
+  emit('close')
+  cart.openCardSender([{ product: targetProduct, quantity: targetQty }])
 }
 
 function addAndClose() {
@@ -200,11 +175,10 @@ onUnmounted(() => {
                 <span class="tabular-nums">{{ formatPrice(product.price * quantity) }}</span>
               </button>
 
-              <a
-                :href="directWhatsAppUrl"
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
                 class="modal-btn-whatsapp"
+                @click="sendSingleProductCard"
               >
                 <svg
                   width="18"
@@ -221,29 +195,8 @@ onUnmounted(() => {
                     d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"
                   />
                 </svg>
-                <span>Solicitar por WhatsApp (con tarjeta)</span>
-              </a>
-
-              <div class="modal-secondary-row">
-                <a
-                  v-if="waBusinessProductUrl"
-                  :href="waBusinessProductUrl"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="modal-btn-secondary"
-                >
-                  Ver en catálogo WhatsApp Business
-                </a>
-
-                <button
-                  type="button"
-                  class="modal-btn-secondary"
-                  :disabled="isSharingCard"
-                  @click="shareProductCard"
-                >
-                  {{ isSharingCard ? 'Generando foto...' : 'Compartir / Guardar tarjeta PNG' }}
-                </button>
-              </div>
+                <span>Enviar tarjeta por WhatsApp</span>
+              </button>
             </div>
           </div>
         </div>

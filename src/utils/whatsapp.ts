@@ -266,3 +266,12 @@ export function buildWhatsAppUrl(phone: string, message: string): string {
   const digits = sanitizePhone(phone)
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`
 }
+
+/**
+ * Abre el chat directo de WhatsApp completamente limpio (sin mensaje de texto),
+ * ideal para pegar o adjuntar únicamente las tarjetas visuales PNG.
+ */
+export function buildWhatsAppDirectChatUrl(phone: string = resolveStoreWhatsAppPhone()): string {
+  const digits = sanitizePhone(phone)
+  return `https://wa.me/${digits}`
+}

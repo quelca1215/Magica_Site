@@ -496,6 +496,391 @@ export async function generateOrderCardBlob(
   })
 }
 
+export interface GeneratedProductCard {
+  item: CartItem
+  blob: Blob
+  file: File
+  filename: string
+}
+
+export interface GeneratedOrderBundle {
+  cards: GeneratedProductCard[]
+  collageBlob: Blob
+  collageFile: File
+}
+
+/**
+ * Genera una tarjeta visual individual PNG de alta resolución para un producto.
+ * Pensada para enviarse como álbum/galería de tarjetas en WhatsApp sin texto.
+ */
+export async function generateSingleProductCardBlob(
+  item: CartItem,
+  options?: {
+    cardIndex?: number
+    totalCards?: number
+    totalItemsCount?: number
+    grandTotal?: number
+    customerName?: string
+  },
+): Promise<Blob> {
+  if (typeof document === 'undefined') {
+    throw new Error('Canvas no disponible fuera del navegador')
+  }
+
+  const width = 760
+  const pad = 42
+  const innerWidth = width - pad * 2
+  const headerH = 92
+  const cardTop = pad + headerH + 16
+  const photoH = 440
+  const cardBodyH = 228
+  const cardH = photoH + cardBodyH
+  const hasGrandTotal = Boolean(options?.totalCards && options.totalCards > 1 && options.grandTotal)
+  const totalBarH = hasGrandTotal ? 72 : 0
+  const totalBarGap = hasGrandTotal ? 20 : 0
+  const footerH = 46
+  const height = cardTop + cardH + totalBarGap + totalBarH + footerH + pad
+
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) {
+    throw new Error('No se pudo inicializar el contexto 2D del canvas')
+  }
+
+  const [logoImg, productImg] = await Promise.all([
+    loadImage(storeConfig.logoImageUrl),
+    loadImage(item.product.image),
+  ])
+
+  // Background gradient
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, height)
+  bgGrad.addColorStop(0, '#FFF4E6')
+  bgGrad.addColorStop(0.55, '#FFFFFF')
+  bgGrad.addColorStop(1, '#FFF4E6')
+  ctx.fillStyle = bgGrad
+  ctx.fillRect(0, 0, width, height)
+
+  // Soft pastel glows
+  const pinkGlow = ctx.createRadialGradient(width * 0.25, 80, 15, width * 0.25, 80, 320)
+  pinkGlow.addColorStop(0, 'rgba(255, 214, 224, 0.58)')
+  pinkGlow.addColorStop(1, 'rgba(255, 214, 224, 0)')
+  ctx.fillStyle = pinkGlow
+  ctx.fillRect(0, 0, width, 400)
+
+  const lavenderGlow = ctx.createRadialGradient(
+    width * 0.82,
+    height - 120,
+    20,
+    width * 0.82,
+    height - 120,
+    300,
+  )
+  lavenderGlow.addColorStop(0, 'rgba(195, 177, 225, 0.36)')
+  lavenderGlow.addColorStop(1, 'rgba(195, 177, 225, 0)')
+  ctx.fillStyle = lavenderGlow
+  ctx.fillRect(0, Math.max(0, height - 420), width, 420)
+
+  // Compact horizontal brand header
+  const logoSize = 62
+  const logoX = pad
+  const logoY = pad + (headerH - logoSize) / 2
+
+  ctx.save()
+  ctx.shadowColor = 'rgba(84, 40, 131, 0.14)'
+  ctx.shadowBlur = 16
+  ctx.shadowOffsetY = 5
+  ctx.beginPath()
+  ctx.arc(logoX + logoSize / 2, logoY + logoSize / 2, logoSize / 2, 0, Math.PI * 2)
+  ctx.closePath()
+  ctx.fillStyle = '#FFFFFF'
+  ctx.fill()
+  ctx.restore()
+
+  ctx.save()
+  ctx.beginPath()
+  ctx.arc(logoX + logoSize / 2, logoY + logoSize / 2, logoSize / 2, 0, Math.PI * 2)
+  ctx.closePath()
+  ctx.lineWidth = 3
+  ctx.strokeStyle = '#FFD6E0'
+  ctx.stroke()
+  if (logoImg) {
+    ctx.clip()
+    const minSide = Math.min(logoImg.naturalWidth, logoImg.naturalHeight)
+    const sx = (logoImg.naturalWidth - minSide) / 2
+    const sy = (logoImg.naturalHeight - minSide) / 2
+    ctx.drawImage(logoImg, sx, sy, minSide, minSide, logoX, logoY, logoSize, logoSize)
+  } else {
+    ctx.fillStyle = '#542883'
+    ctx.font = `700 24px ${FONT_FAMILY}`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(storeConfig.logoMonogram, logoX + logoSize / 2, logoY + logoSize / 2)
+  }
+  ctx.restore()
+
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'alphabetic'
+  ctx.fillStyle = '#542883'
+  ctx.font = `800 24px ${FONT_FAMILY}`
+  ctx.fillText(storeConfig.brandName, logoX + logoSize + 18, logoY + 29)
+
+  ctx.fillStyle = 'rgba(74, 78, 105, 0.7)'
+  ctx.font = `600 13px ${FONT_FAMILY}`
+  const headerSub = options?.customerName?.trim()
+    ? `PEDIDO DE ${options.customerName.trim().toUpperCase()}`
+    : 'SOLICITUD DE PEDIDO'
+  ctx.fillText(headerSub, logoX + logoSize + 18, logoY + 51)
+
+  // Right counter pill (e.g. TARJETA 1 / 3)
+  const pillText =
+    options?.totalCards && options.totalCards > 1 && options.cardIndex !== undefined
+      ? `TARJETA ${options.cardIndex + 1} DE ${options.totalCards}`
+      : 'MI PEDIDO'
+  ctx.font = `700 13px ${FONT_FAMILY}`
+  const pillW = ctx.measureText(pillText).width + 28
+  const pillH = 34
+  const pillX = width - pad - pillW
+  const pillY = pad + (headerH - pillH) / 2
+
+  traceRoundedRect(ctx, pillX, pillY, pillW, pillH, 17)
+  ctx.fillStyle = '#FFD6E0'
+  ctx.fill()
+  ctx.fillStyle = '#542883'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(pillText, pillX + pillW / 2, pillY + pillH / 2)
+
+  // Main Product Card Surface
+  ctx.save()
+  ctx.shadowColor = 'rgba(74, 78, 105, 0.12)'
+  ctx.shadowBlur = 28
+  ctx.shadowOffsetY = 10
+  traceRoundedRect(ctx, pad, cardTop, innerWidth, cardH, 28)
+  ctx.fillStyle = '#FFFFFF'
+  ctx.fill()
+  ctx.restore()
+
+  if (productImg) {
+    drawCoverPhotoTop(ctx, productImg, pad, cardTop, innerWidth, photoH, 28)
+  } else {
+    drawFallbackPhotoTop(ctx, pad, cardTop, innerWidth, photoH, 28, item.product.title)
+  }
+
+  traceRoundedRect(ctx, pad, cardTop, innerWidth, cardH, 28)
+  ctx.strokeStyle = 'rgba(74, 78, 105, 0.12)'
+  ctx.lineWidth = 1.5
+  ctx.stroke()
+
+  // Quantity badge top-right of photo
+  const qtyText = `CANTIDAD ×${item.quantity}`
+  ctx.font = `800 16px ${FONT_FAMILY}`
+  const qtyW = ctx.measureText(qtyText).width + 32
+  const qtyH = 40
+  const qtyX = pad + innerWidth - qtyW - 18
+  const qtyY = cardTop + 18
+
+  ctx.save()
+  ctx.shadowColor = 'rgba(74, 78, 105, 0.3)'
+  ctx.shadowBlur = 14
+  ctx.shadowOffsetY = 5
+  traceRoundedRect(ctx, qtyX, qtyY, qtyW, qtyH, 20)
+  ctx.fillStyle = '#542883'
+  ctx.fill()
+  ctx.restore()
+
+  ctx.fillStyle = '#FFF4E6'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(qtyText, qtyX + qtyW / 2, qtyY + qtyH / 2)
+
+  // Body inside card
+  const bodyX = pad + 28
+  const bodyW = innerWidth - 56
+  const bodyTop = cardTop + photoH + 24
+
+  const categoryLabel = (CATEGORY_MAP[item.product.type]?.label ?? item.product.type).toUpperCase()
+  ctx.font = `700 13px ${FONT_FAMILY}`
+  const catW = Math.min(bodyW, ctx.measureText(categoryLabel).width + 24)
+  traceRoundedRect(ctx, bodyX, bodyTop, catW, 28, 14)
+  ctx.fillStyle = '#FFD6E0'
+  ctx.fill()
+  ctx.fillStyle = '#542883'
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(categoryLabel, bodyX + 12, bodyTop + 14)
+
+  // Product Title
+  ctx.fillStyle = '#542883'
+  ctx.font = `800 28px ${FONT_FAMILY}`
+  ctx.textBaseline = 'alphabetic'
+  const titleLines = wrapTextLines(ctx, item.product.title, bodyW, 1)
+  ctx.fillText(titleLines[0] ?? item.product.title, bodyX, bodyTop + 66)
+
+  // Short Description (up to 2 lines)
+  ctx.fillStyle = 'rgba(74, 78, 105, 0.78)'
+  ctx.font = `500 17px ${FONT_FAMILY}`
+  const descLines = wrapTextLines(ctx, item.product.shortDescription, bodyW, 2)
+  descLines.forEach((line, idx) => {
+    ctx.fillText(line, bodyX, bodyTop + 98 + idx * 24)
+  })
+
+  // Divider + Price Row
+  const priceY = cardTop + cardH - 26
+  ctx.beginPath()
+  ctx.moveTo(bodyX, priceY - 34)
+  ctx.lineTo(bodyX + bodyW, priceY - 34)
+  ctx.strokeStyle = 'rgba(74, 78, 105, 0.12)'
+  ctx.lineWidth = 1.2
+  ctx.stroke()
+
+  ctx.textAlign = 'left'
+  ctx.fillStyle = 'rgba(74, 78, 105, 0.72)'
+  ctx.font = `600 17px ${FONT_FAMILY}`
+  ctx.fillText(`${formatPrice(item.product.price)} c/u · ${item.quantity} u.`, bodyX, priceY)
+
+  ctx.textAlign = 'right'
+  ctx.fillStyle = '#542883'
+  ctx.font = `800 30px ${FONT_FAMILY}`
+  ctx.fillText(formatPrice(item.product.price * item.quantity), bodyX + bodyW, priceY)
+
+  let cursorY = cardTop + cardH
+
+  // Optional multi-item order total bar
+  if (hasGrandTotal && options?.grandTotal) {
+    cursorY += totalBarGap
+    ctx.save()
+    ctx.shadowColor = 'rgba(84, 40, 131, 0.2)'
+    ctx.shadowBlur = 18
+    ctx.shadowOffsetY = 6
+    traceRoundedRect(ctx, pad, cursorY, innerWidth, totalBarH, 20)
+    ctx.fillStyle = '#542883'
+    ctx.fill()
+    ctx.restore()
+
+    const totalUnits = options.totalItemsCount ?? options.totalCards ?? 1
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    ctx.fillStyle = '#FFF4E6'
+    ctx.font = `700 17px ${FONT_FAMILY}`
+    ctx.fillText(
+      `TOTAL DEL PEDIDO (${totalUnits} ${totalUnits === 1 ? 'ARTÍCULO' : 'ARTÍCULOS'})`,
+      pad + 24,
+      cursorY + totalBarH / 2,
+    )
+
+    ctx.textAlign = 'right'
+    ctx.fillStyle = '#FFD6E0'
+    ctx.font = `800 28px ${FONT_FAMILY}`
+    ctx.fillText(
+      formatPrice(options.grandTotal),
+      pad + innerWidth - 24,
+      cursorY + totalBarH / 2,
+    )
+    cursorY += totalBarH
+  }
+
+  // Footer
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillStyle = 'rgba(74, 78, 105, 0.65)'
+  ctx.font = `600 14px ${FONT_FAMILY}`
+  ctx.fillText(`${storeConfig.brandName} · ${storeConfig.tagline}`, width / 2, cursorY + 28)
+
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) {
+        resolve(blob)
+      } else {
+        reject(new Error('No se pudo exportar la tarjeta del producto'))
+      }
+    }, 'image/png')
+  })
+}
+
+/**
+ * Genera tanto las tarjetas individuales (1 PNG por producto para álbum en WhatsApp)
+ * como la tarjeta resumen en cuadrícula (collage para pegar en PC).
+ */
+export async function generateOrderCardBundle(
+  items: CartItem[],
+  total: number,
+  options?: { customerName?: string; note?: string },
+): Promise<GeneratedOrderBundle> {
+  const totalItemsCount = items.reduce((sum, entry) => sum + entry.quantity, 0)
+
+  const [individualBlobs, collageBlob] = await Promise.all([
+    Promise.all(
+      items.map((item, cardIndex) =>
+        generateSingleProductCardBlob(item, {
+          cardIndex,
+          totalCards: items.length,
+          totalItemsCount,
+          grandTotal: total,
+          customerName: options?.customerName,
+        }),
+      ),
+    ),
+    generateOrderCardBlob(items, total, options),
+  ])
+
+  const cards: GeneratedProductCard[] = items.map((item, idx) => {
+    const blob = individualBlobs[idx]!
+    const filename = `tarjeta-${idx + 1}-${item.product.id}.png`
+    const file =
+      typeof File !== 'undefined'
+        ? new File([blob], filename, { type: 'image/png' })
+        : (blob as unknown as File)
+    return { item, blob, file, filename }
+  })
+
+  const collageFile =
+    typeof File !== 'undefined'
+      ? new File([collageBlob], 'pedido-magica.png', { type: 'image/png' })
+      : (collageBlob as unknown as File)
+
+  return { cards, collageBlob, collageFile }
+}
+
+export function canNativeShareFiles(files: File[]): boolean {
+  if (
+    files.length === 0 ||
+    typeof File === 'undefined' ||
+    typeof navigator === 'undefined' ||
+    typeof navigator.share !== 'function' ||
+    typeof navigator.canShare !== 'function'
+  ) {
+    return false
+  }
+  try {
+    return navigator.canShare({ files })
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Comparte SOLO los archivos de imagen (sin bloque de texto) usando el menú nativo del dispositivo.
+ * En móviles, WhatsApp agrupa varias imágenes en un álbum deslizable de tarjetas.
+ */
+export async function shareCardFilesOnly(
+  files: File[],
+): Promise<'shared' | 'cancelled' | 'unsupported'> {
+  if (!canNativeShareFiles(files)) {
+    return 'unsupported'
+  }
+  try {
+    await navigator.share({ files })
+    return 'shared'
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      return 'cancelled'
+    }
+    return 'unsupported'
+  }
+}
+
 export async function copyBlobToClipboard(blob: Blob): Promise<boolean> {
   if (
     typeof navigator === 'undefined' ||

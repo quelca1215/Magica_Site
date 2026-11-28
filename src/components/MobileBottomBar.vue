@@ -102,13 +102,12 @@ onUnmounted(() => {
           </svg>
         </button>
 
-        <a
-          :href="cart.whatsappOrderUrl"
-          target="_blank"
-          rel="noopener noreferrer"
+        <button
+          type="button"
           class="mobile-bottom-bar__btn-wa"
-          title="Enviar pedido por WhatsApp"
-          aria-label="Enviar pedido por WhatsApp"
+          title="Enviar tarjetas por WhatsApp"
+          aria-label="Enviar tarjetas por WhatsApp"
+          @click="cart.openCardSender()"
         >
           <svg
             width="18"
@@ -125,7 +124,7 @@ onUnmounted(() => {
               d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"
             />
           </svg>
-        </a>
+        </button>
       </div>
     </div>
   </aside>

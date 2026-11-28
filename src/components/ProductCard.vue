@@ -3,13 +3,7 @@ import { computed } from 'vue'
 import { CATEGORY_MAP } from '@/data/products'
 import { useCartStore } from '@/stores/cart'
 import type { Product } from '@/types/catalog'
-import {
-  buildSingleProductMessage,
-  buildWhatsAppBusinessProductUrl,
-  buildWhatsAppUrl,
-  formatPrice,
-  resolveStoreWhatsAppPhone,
-} from '@/utils/whatsapp'
+import { formatPrice } from '@/utils/whatsapp'
 
 interface Props {
   product: Product
@@ -29,16 +23,14 @@ const cart = useCartStore()
 const category = computed(() => CATEGORY_MAP[props.product.type])
 const quantityInCart = computed(() => cart.getQuantity(props.product.id))
 
-const singleWhatsAppUrl = computed(() => {
-  const waBusinessProductUrl = buildWhatsAppBusinessProductUrl(props.product)
-  if (waBusinessProductUrl) {
-    return waBusinessProductUrl
-  }
-  return buildWhatsAppUrl(
-    resolveStoreWhatsAppPhone(),
-    buildSingleProductMessage(props.product, Math.max(1, quantityInCart.value)),
-  )
-})
+function sendProductCard() {
+  cart.openCardSender([
+    {
+      product: props.product,
+      quantity: Math.max(1, quantityInCart.value),
+    },
+  ])
+}
 
 const badgeToneClass = computed(() => {
   if (props.product.badge === 'Nuevo') return 'badge--secondary'
@@ -162,13 +154,12 @@ const badgeToneClass = computed(() => {
           </button>
         </div>
 
-        <a
-          :href="singleWhatsAppUrl"
-          target="_blank"
-          rel="noopener noreferrer"
+        <button
+          type="button"
           class="btn-whatsapp"
-          :title="`Pedir ${product.title} directamente por WhatsApp`"
-          :aria-label="`Pedir ${product.title} por WhatsApp`"
+          :title="`Enviar tarjeta de ${product.title} por WhatsApp`"
+          :aria-label="`Enviar tarjeta de ${product.title} por WhatsApp`"
+          @click="sendProductCard"
         >
           <svg
             width="15"
@@ -186,7 +177,7 @@ const badgeToneClass = computed(() => {
             />
           </svg>
           <span class="btn-whatsapp__label">Pedir</span>
-        </a>
+        </button>
       </div>
     </div>
   </article>

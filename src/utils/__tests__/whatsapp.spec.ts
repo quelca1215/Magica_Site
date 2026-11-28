@@ -7,6 +7,7 @@ import {
   buildSingleProductMessage,
   buildWhatsAppBusinessCatalogUrl,
   buildWhatsAppBusinessProductUrl,
+  buildWhatsAppDirectChatUrl,
   buildWhatsAppUrl,
   encodeOrderItemsParam,
   formatPrice,
@@ -67,9 +68,10 @@ describe('whatsapp & catalog utils', () => {
     expect(message).toContain('*Nota de entrega:* Para regalo')
   })
 
-  it('builds a valid wa.me URL with encoded text', () => {
+  it('builds a valid wa.me URL with encoded text and clean direct chat URL without text', () => {
     const url = buildWhatsAppUrl('+57 300 111 2233', 'Hola Mágica')
     expect(url).toBe('https://wa.me/573001112233?text=Hola%20M%C3%A1gica')
+    expect(buildWhatsAppDirectChatUrl('59157184345')).toBe('https://wa.me/59157184345')
   })
 
   it('builds WhatsApp Business catalog and product links', () => {

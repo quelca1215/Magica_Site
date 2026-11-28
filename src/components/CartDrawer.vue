@@ -3,120 +3,21 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { gsap, prefersReducedMotion } from '@/composables/useGsap'
 import { CATEGORY_MAP } from '@/data/products'
 import { useCartStore } from '@/stores/cart'
-import {
-  copyBlobToClipboard,
-  generateOrderCardBlob,
-  shareOrDownloadOrderCard,
-} from '@/utils/orderCardCanvas'
 import { buildWhatsAppBusinessCatalogUrl, formatPrice } from '@/utils/whatsapp'
 
 const cart = useCartStore()
 const drawerRef = ref<HTMLElement | null>(null)
 const backdropRef = ref<HTMLElement | null>(null)
-const copied = ref(false)
-const isGeneratingImage = ref(false)
-const feedbackMessage = ref<string | null>(null)
-const previewImageUrl = ref<string | null>(null)
-const previewBlob = ref<Blob | null>(null)
-const imageCopied = ref(false)
-
 let drawerCtx: gsap.Context | undefined
-let copyTimer: ReturnType<typeof setTimeout> | undefined
-let feedbackTimer: ReturnType<typeof setTimeout> | undefined
 
 const waBusinessCatalogUrl = computed(() => buildWhatsAppBusinessCatalogUrl())
 
 const whatsappButtonLabel = computed(() => {
-  if (cart.totalItems === 1) {
-    return 'Pedir por WhatsApp (con tarjeta)'
+  if (cart.distinctCount === 1) {
+    return 'Enviar tarjeta por WhatsApp'
   }
-  return `Pedir ${cart.totalItems} artículos por WhatsApp`
+  return `Enviar ${cart.distinctCount} tarjetas por WhatsApp`
 })
-
-function closePreview() {
-  if (previewImageUrl.value && typeof URL !== 'undefined') {
-    URL.revokeObjectURL(previewImageUrl.value)
-  }
-  previewImageUrl.value = null
-  previewBlob.value = null
-  imageCopied.value = false
-}
-
-function setFeedback(message: string) {
-  feedbackMessage.value = message
-  if (feedbackTimer) clearTimeout(feedbackTimer)
-  feedbackTimer = setTimeout(() => {
-    feedbackMessage.value = null
-  }, 6500)
-}
-
-async function prepareOrderPreview() {
-  if (isGeneratingImage.value || cart.isEmpty) return
-
-  isGeneratingImage.value = true
-  try {
-    const blob = await generateOrderCardBlob(cart.items, cart.subtotal, {
-      customerName: cart.customerName,
-      note: cart.orderNote,
-    })
-
-    closePreview()
-    previewBlob.value = blob
-    if (typeof URL !== 'undefined') {
-      previewImageUrl.value = URL.createObjectURL(blob)
-    }
-    imageCopied.value = await copyBlobToClipboard(blob)
-  } catch {
-    setFeedback('No se pudo generar la tarjeta visual. Puedes abrir WhatsApp directamente.')
-    if (typeof window !== 'undefined') {
-      window.open(cart.whatsappOrderUrl, '_blank', 'noopener,noreferrer')
-    }
-  } finally {
-    isGeneratingImage.value = false
-  }
-}
-
-function openWhatsAppFromPreview() {
-  if (typeof window !== 'undefined') {
-    window.open(cart.whatsappOrderUrl, '_blank', 'noopener,noreferrer')
-  }
-}
-
-async function handleShareOrDownloadPreview() {
-  if (isGeneratingImage.value || cart.isEmpty) return
-
-  isGeneratingImage.value = true
-  try {
-    const blob =
-      previewBlob.value ??
-      (await generateOrderCardBlob(cart.items, cart.subtotal, {
-        customerName: cart.customerName,
-        note: cart.orderNote,
-      }))
-    const result = await shareOrDownloadOrderCard(blob, cart.orderMessage)
-    if (result === 'downloaded') {
-      setFeedback('Imagen guardada como "pedido-magica.png" para adjuntar en WhatsApp.')
-    }
-  } catch {
-    setFeedback('No se pudo exportar la imagen en este dispositivo.')
-  } finally {
-    isGeneratingImage.value = false
-  }
-}
-
-async function copySummary() {
-  if (typeof navigator === 'undefined' || !navigator.clipboard) return
-  try {
-    await navigator.clipboard.writeText(cart.orderMessage)
-    copied.value = true
-    if (copyTimer) clearTimeout(copyTimer)
-    copyTimer = setTimeout(() => {
-      copied.value = false
-    }, 2200)
-  } catch {
-    // Clipboard access unavailable
-  }
-}
 
 function handleKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && cart.isOpen) {
@@ -128,12 +29,10 @@ watch(
   () => cart.isOpen,
   async (open) => {
     if (typeof document !== 'undefined') {
-      document.body.style.overflow = open ? 'hidden' : ''
+      document.body.style.overflow = open || Boolean(cart.cardSenderItems) ? 'hidden' : ''
     }
 
-    if (!open) {
-      closePreview()
-    } else {
+    if (open) {
       await nextTick()
       if (prefersReducedMotion()) return
 
@@ -159,14 +58,11 @@ if (typeof window !== 'undefined') {
 }
 
 onUnmounted(() => {
-  closePreview()
   drawerCtx?.revert()
-  if (copyTimer) clearTimeout(copyTimer)
-  if (feedbackTimer) clearTimeout(feedbackTimer)
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', handleKeydown)
   }
-  if (typeof document !== 'undefined') {
+  if (typeof document !== 'undefined' && !cart.cardSenderItems) {
     document.body.style.overflow = ''
   }
 })
@@ -254,74 +150,6 @@ onUnmounted(() => {
           </a>
         </div>
 
-        <template v-else-if="previewImageUrl">
-          <div class="drawer-scroll drawer-preview-scroll">
-            <div class="preview-header-row">
-              <div>
-                <h3 class="preview-title">Tarjeta visual de tu pedido</h3>
-                <p class="preview-subtitle">
-                  {{
-                    imageCopied
-                      ? 'Imagen copiada al portapapeles. En WhatsApp solo presiona Ctrl+V / Pegar.'
-                      : 'Descarga o comparte esta tarjeta para que el vendedor vea las fotos.'
-                  }}
-                </p>
-              </div>
-              <button type="button" class="preview-back-btn" @click="closePreview">
-                Editar carrito
-              </button>
-            </div>
-
-            <div class="preview-card-frame">
-              <img
-                :src="previewImageUrl"
-                alt="Vista previa estética del pedido con fotos"
-                class="preview-card-img"
-              />
-            </div>
-          </div>
-
-          <div class="drawer-footer">
-            <p v-if="feedbackMessage" class="drawer-feedback" role="status" aria-live="polite">
-              {{ feedbackMessage }}
-            </p>
-
-            <button type="button" class="drawer-whatsapp-cta" @click="openWhatsAppFromPreview">
-              <svg
-                width="19"
-                height="19"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path
-                  d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"
-                />
-              </svg>
-              <span>Abrir WhatsApp {{ imageCopied ? '(y pegar imagen)' : '' }}</span>
-            </button>
-
-            <div class="drawer-secondary-actions">
-              <button
-                type="button"
-                class="drawer-copy-btn"
-                :disabled="isGeneratingImage"
-                @click="handleShareOrDownloadPreview"
-              >
-                Compartir / Guardar imagen
-              </button>
-
-              <button type="button" class="drawer-copy-btn" @click="closePreview">
-                Volver al carrito
-              </button>
-            </div>
-          </div>
-        </template>
-
         <template v-else>
           <div class="drawer-scroll">
             <ul class="cart-list">
@@ -408,15 +236,10 @@ onUnmounted(() => {
               </button>
             </div>
 
-            <p v-if="feedbackMessage" class="drawer-feedback" role="status" aria-live="polite">
-              {{ feedbackMessage }}
-            </p>
-
-            <a
-              :href="cart.whatsappOrderUrl"
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
               class="drawer-whatsapp-cta"
+              @click="cart.openCardSender()"
             >
               <svg
                 width="19"
@@ -434,22 +257,7 @@ onUnmounted(() => {
                 />
               </svg>
               <span>{{ whatsappButtonLabel }}</span>
-            </a>
-
-            <div class="drawer-secondary-actions">
-              <button
-                type="button"
-                class="drawer-copy-btn"
-                :disabled="isGeneratingImage"
-                @click="prepareOrderPreview"
-              >
-                {{ isGeneratingImage ? 'Creando foto...' : 'Tarjeta con fotos (PNG)' }}
-              </button>
-
-              <button type="button" class="drawer-copy-btn" @click="copySummary">
-                {{ copied ? '¡Texto copiado!' : 'Copiar resumen' }}
-              </button>
-            </div>
+            </button>
           </div>
         </template>
       </aside>

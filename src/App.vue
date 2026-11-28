@@ -5,6 +5,7 @@ import AppHeader from '@/components/AppHeader.vue'
 import CartDrawer from '@/components/CartDrawer.vue'
 import CartToast from '@/components/CartToast.vue'
 import MobileBottomBar from '@/components/MobileBottomBar.vue'
+import OrderCardsModal from '@/components/OrderCardsModal.vue'
 </script>
 
 <template>
@@ -15,6 +16,7 @@ import MobileBottomBar from '@/components/MobileBottomBar.vue'
   <AppFooter />
   <MobileBottomBar />
   <CartDrawer />
+  <OrderCardsModal />
   <CartToast />
 </template>
 
