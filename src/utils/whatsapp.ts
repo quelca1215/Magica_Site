@@ -1,5 +1,5 @@
 import { storeConfig } from '@/config/store'
-import type { CartItem, Product } from '@/types/catalog'
+import { getEffectivePrice, type CartItem, type Product } from '@/types/catalog'
 
 const LOCALHOST_PATTERN = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(\/|$)/i
 
@@ -173,7 +173,8 @@ export function buildSingleProductMessage(
   baseUrl?: string,
 ): string {
   const safeQty = Math.max(1, Math.floor(quantity))
-  const total = product.price * safeQty
+  const unitPrice = getEffectivePrice(product)
+  const total = unitPrice * safeQty
   const shareUrl = buildProductShareUrl(product.id, safeQty, baseUrl)
 
   const lines: string[] = []
@@ -182,11 +183,12 @@ export function buildSingleProductMessage(
     lines.push(shareUrl, '')
   }
 
+  const offerTag = product.isOnSale ? ' _(Oferta)_' : ''
   lines.push(
     `*${storeConfig.brandName} · Pedido*`,
     '────────────────────',
-    `• *${safeQty}x ${product.title}*`,
-    `  ${formatPrice(product.price)} c/u — Subtotal: *${formatPrice(total)}*`,
+    `• *${safeQty}x ${product.title}*${offerTag}`,
+    `  ${formatPrice(unitPrice)} c/u — Subtotal: *${formatPrice(total)}*`,
     '────────────────────',
     `*Total estimado:* *${formatPrice(total)}*`,
   )
@@ -236,11 +238,11 @@ export function buildCartOrderMessage(
   lines.push(`*${storeConfig.brandName} · Resumen de Pedido*`, '────────────────────')
 
   for (const item of items) {
-    const lineTotal = item.product.price * item.quantity
-    lines.push(`• *${item.quantity}x ${item.product.title}*`)
-    lines.push(
-      `  ${formatPrice(item.product.price)} c/u — Subtotal: *${formatPrice(lineTotal)}*`,
-    )
+    const unitPrice = getEffectivePrice(item.product)
+    const lineTotal = unitPrice * item.quantity
+    const offerTag = item.product.isOnSale ? ' _(Oferta)_' : ''
+    lines.push(`• *${item.quantity}x ${item.product.title}*${offerTag}`)
+    lines.push(`  ${formatPrice(unitPrice)} c/u — Subtotal: *${formatPrice(lineTotal)}*`)
   }
 
   lines.push('────────────────────', `*Total estimado:* *${formatPrice(total)}*`)

@@ -1,0 +1,450 @@
+import { computed, ref } from 'vue'
+import { defineStore } from 'pinia'
+import {
+  PRODUCT_CATEGORIES as STATIC_CATEGORIES,
+  PRODUCT_SUBCATEGORIES as STATIC_SUBCATEGORIES,
+  PRODUCTS as STATIC_PRODUCTS,
+} from '@/data/products'
+import { isSupabaseConfigured, supabase } from '@/lib/supabase'
+import type {
+  CategoryDefinition,
+  Product,
+  ProductOfferInput,
+  SubcategoryDefinition,
+} from '@/types/catalog'
+import { slugifyProductId } from '@/utils/imageUpload'
+
+interface CategoryRow {
+  id: string
+  slug: string
+  name: string
+  description: string | null
+  sort_order: number
+  active: boolean
+}
+
+interface SubcategoryRow {
+  id: string
+  category_id: string
+  slug: string
+  name: string
+  description: string | null
+  sort_order: number
+  active: boolean
+}
+
+interface CatalogProductViewRow {
+  id: string
+  category_id: string
+  category_slug: string
+  category_name: string
+  subcategory_id: string | null
+  subcategory_slug: string | null
+  subcategory_name: string | null
+  title: string
+  short_description: string
+  full_description: string | null
+  price: number | string
+  stock_quantity: number
+  image: string
+  badge: string | null
+  featured: boolean
+  active: boolean
+  whatsapp_catalog_url: string | null
+  is_on_sale: boolean
+  offer_price: number | string | null
+  offer_label: string | null
+  discount_percent: number | null
+}
+
+function mapCategoryRow(row: CategoryRow): CategoryDefinition {
+  return {
+    id: row.id,
+    slug: row.slug,
+    label: row.name,
+    description: row.description ?? '',
+    sortOrder: row.sort_order ?? 0,
+    active: row.active !== false,
+  }
+}
+
+function mapSubcategoryRow(row: SubcategoryRow): SubcategoryDefinition {
+  return {
+    id: row.id,
+    categoryId: row.category_id,
+    slug: row.slug,
+    label: row.name,
+    description: row.description ?? '',
+    sortOrder: row.sort_order ?? 0,
+    active: row.active !== false,
+  }
+}
+
+function mapViewRowToProduct(row: CatalogProductViewRow): Product {
+  const regularPrice = Number(row.price) || 0
+  const parsedOffer = row.offer_price !== null ? Number(row.offer_price) : null
+  const isOnSale = Boolean(
+    row.is_on_sale && parsedOffer !== null && Number.isFinite(parsedOffer) && parsedOffer < regularPrice,
+  )
+
+  return {
+    id: row.id,
+    title: row.title,
+    type: row.category_id,
+    categoryId: row.category_id,
+    categoryName: row.category_name,
+    subcategoryId: row.subcategory_id,
+    subcategorySlug: row.subcategory_slug,
+    subcategoryName: row.subcategory_name,
+    shortDescription: row.short_description,
+    fullDescription: row.full_description || row.short_description,
+    price: regularPrice,
+    offerPrice: isOnSale ? parsedOffer : null,
+    isOnSale,
+    offerLabel: isOnSale ? row.offer_label || 'Oferta' : null,
+    discountPercent: isOnSale ? row.discount_percent : null,
+    stockQuantity: Math.max(0, Number(row.stock_quantity) || 0),
+    image: row.image,
+    badge: row.badge || undefined,
+    featured: Boolean(row.featured),
+    active: row.active !== false,
+    whatsappCatalogUrl: row.whatsapp_catalog_url || '',
+  }
+}
+
+export const useCatalogStore = defineStore('catalog', () => {
+  const categories = ref<CategoryDefinition[]>(isSupabaseConfigured ? [] : [...STATIC_CATEGORIES])
+  const subcategories = ref<SubcategoryDefinition[]>(
+    isSupabaseConfigured ? [] : [...STATIC_SUBCATEGORIES],
+  )
+  const products = ref<Product[]>(isSupabaseConfigured ? [] : [...STATIC_PRODUCTS])
+
+  const adminCategories = ref<CategoryDefinition[]>([])
+  const adminSubcategories = ref<SubcategoryDefinition[]>([])
+  const adminProducts = ref<Product[]>([])
+
+  const isLoading = ref(false)
+  const isAdminLoading = ref(false)
+  const hasFetchedPublic = ref(false)
+  const source = ref<'static' | 'supabase'>(isSupabaseConfigured ? 'supabase' : 'static')
+  const errorMessage = ref<string | null>(null)
+
+  const productMap = computed<Record<string, Product>>(() =>
+    Object.fromEntries(products.value.map((product) => [product.id, product])),
+  )
+
+  const categoryMap = computed<Record<string, CategoryDefinition>>(() =>
+    Object.fromEntries(categories.value.map((category) => [category.id, category])),
+  )
+
+  const hasAnyOffers = computed(() => products.value.some((product) => product.isOnSale))
+
+  function getSubcategoriesForCategory(categoryId: string): SubcategoryDefinition[] {
+    return subcategories.value.filter((sub) => sub.categoryId === categoryId)
+  }
+
+  function getAdminSubcategoriesForCategory(categoryId: string): SubcategoryDefinition[] {
+    return adminSubcategories.value.filter((sub) => sub.categoryId === categoryId)
+  }
+
+  async function fetchPublicProducts(force: boolean = false) {
+    if (!isSupabaseConfigured || !supabase) {
+      categories.value = [...STATIC_CATEGORIES]
+      subcategories.value = [...STATIC_SUBCATEGORIES]
+      products.value = [...STATIC_PRODUCTS]
+      source.value = 'static'
+      return
+    }
+
+    if (hasFetchedPublic.value && !force) return
+
+    isLoading.value = true
+    errorMessage.value = null
+
+    try {
+      const [catRes, subRes, prodRes] = await Promise.all([
+        supabase
+          .from('categories')
+          .select('*')
+          .eq('active', true)
+          .order('sort_order', { ascending: true })
+          .order('name', { ascending: true }),
+        supabase
+          .from('subcategories')
+          .select('*')
+          .eq('active', true)
+          .order('sort_order', { ascending: true })
+          .order('name', { ascending: true }),
+        supabase
+          .from('v_catalog_products')
+          .select('*')
+          .eq('active', true)
+          .order('featured', { ascending: false })
+          .order('created_at', { ascending: false }),
+      ])
+
+      if (catRes.error) throw catRes.error
+      if (subRes.error) throw subRes.error
+      if (prodRes.error) throw prodRes.error
+
+      categories.value = ((catRes.data as CategoryRow[] | null) ?? []).map(mapCategoryRow)
+      subcategories.value = ((subRes.data as SubcategoryRow[] | null) ?? []).map(mapSubcategoryRow)
+      products.value = ((prodRes.data as CatalogProductViewRow[] | null) ?? []).map(
+        mapViewRowToProduct,
+      )
+      source.value = 'supabase'
+      hasFetchedPublic.value = true
+    } catch (error) {
+      errorMessage.value =
+        error instanceof Error ? error.message : 'No se pudo cargar el catálogo desde Supabase.'
+    } finally {
+      isLoading.value = false
+    }
+  }
+
+  async function fetchAdminProducts() {
+    if (!supabase) {
+      adminCategories.value = []
+      adminSubcategories.value = []
+      adminProducts.value = []
+      return
+    }
+
+    isAdminLoading.value = true
+    errorMessage.value = null
+
+    try {
+      const [catRes, subRes, prodRes] = await Promise.all([
+        supabase
+          .from('categories')
+          .select('*')
+          .order('sort_order', { ascending: true })
+          .order('name', { ascending: true }),
+        supabase
+          .from('subcategories')
+          .select('*')
+          .order('sort_order', { ascending: true })
+          .order('name', { ascending: true }),
+        supabase
+          .from('v_catalog_products')
+          .select('*')
+          .order('featured', { ascending: false })
+          .order('created_at', { ascending: false }),
+      ])
+
+      if (catRes.error) throw catRes.error
+      if (subRes.error) throw subRes.error
+      if (prodRes.error) throw prodRes.error
+
+      adminCategories.value = ((catRes.data as CategoryRow[] | null) ?? []).map(mapCategoryRow)
+      adminSubcategories.value = ((subRes.data as SubcategoryRow[] | null) ?? []).map(
+        mapSubcategoryRow,
+      )
+      adminProducts.value = ((prodRes.data as CatalogProductViewRow[] | null) ?? []).map(
+        mapViewRowToProduct,
+      )
+    } catch (error) {
+      errorMessage.value =
+        error instanceof Error ? error.message : 'No se pudo consultar el inventario en Supabase.'
+    } finally {
+      isAdminLoading.value = false
+    }
+  }
+
+  async function saveCategory(input: {
+    id?: string
+    name: string
+    description?: string
+    sortOrder?: number
+    active?: boolean
+  }) {
+    if (!supabase) throw new Error('Supabase no está configurado.')
+
+    const name = input.name.trim()
+    const slug = slugifyProductId(name)
+    const payload = {
+      name,
+      slug,
+      description: input.description?.trim() ?? '',
+      sort_order: input.sortOrder ?? adminCategories.value.length,
+      active: input.active !== false,
+    }
+
+    const query = input.id
+      ? supabase.from('categories').update(payload).eq('id', input.id).select().single()
+      : supabase.from('categories').insert(payload).select().single()
+
+    const { data, error } = await query
+    if (error) throw error
+
+    await Promise.all([fetchAdminProducts(), fetchPublicProducts(true)])
+    return mapCategoryRow(data as CategoryRow)
+  }
+
+  async function deleteCategory(categoryId: string) {
+    if (!supabase) throw new Error('Supabase no está configurado.')
+
+    const { error } = await supabase.from('categories').delete().eq('id', categoryId)
+    if (error) {
+      if (error.code === '23503') {
+        throw new Error(
+          'No puedes eliminar una categoría que todavía tiene productos asignados. Mueve o elimina sus productos primero.',
+        )
+      }
+      throw error
+    }
+
+    await Promise.all([fetchAdminProducts(), fetchPublicProducts(true)])
+  }
+
+  async function saveSubcategory(input: {
+    id?: string
+    categoryId: string
+    name: string
+    description?: string
+    sortOrder?: number
+    active?: boolean
+  }) {
+    if (!supabase) throw new Error('Supabase no está configurado.')
+
+    const name = input.name.trim()
+    const slug = slugifyProductId(name)
+    const payload = {
+      category_id: input.categoryId,
+      name,
+      slug,
+      description: input.description?.trim() ?? '',
+      sort_order: input.sortOrder ?? 0,
+      active: input.active !== false,
+    }
+
+    const query = input.id
+      ? supabase.from('subcategories').update(payload).eq('id', input.id).select().single()
+      : supabase.from('subcategories').insert(payload).select().single()
+
+    const { data, error } = await query
+    if (error) throw error
+
+    await Promise.all([fetchAdminProducts(), fetchPublicProducts(true)])
+    return mapSubcategoryRow(data as SubcategoryRow)
+  }
+
+  async function deleteSubcategory(subcategoryId: string) {
+    if (!supabase) throw new Error('Supabase no está configurado.')
+
+    const { error } = await supabase.from('subcategories').delete().eq('id', subcategoryId)
+    if (error) throw error
+
+    await Promise.all([fetchAdminProducts(), fetchPublicProducts(true)])
+  }
+
+  async function saveProduct(product: Product, offer?: ProductOfferInput) {
+    if (!supabase) throw new Error('Supabase no está configurado.')
+
+    const categoryId = product.categoryId || product.type
+    const row = {
+      id: product.id,
+      category_id: categoryId,
+      subcategory_id: product.subcategoryId || null,
+      title: product.title.trim(),
+      short_description: product.shortDescription.trim(),
+      full_description: (product.fullDescription || product.shortDescription).trim(),
+      price: Number(product.price) || 0,
+      stock_quantity: Math.max(0, Math.floor(Number(product.stockQuantity) || 0)),
+      image: product.image.trim(),
+      badge: product.badge?.trim() || null,
+      featured: Boolean(product.featured),
+      active: product.active !== false,
+      whatsapp_catalog_url: product.whatsappCatalogUrl?.trim() || '',
+    }
+
+    const { error: productError } = await supabase
+      .from('products')
+      .upsert(row, { onConflict: 'id' })
+
+    if (productError) throw productError
+
+    if (offer) {
+      if (offer.enabled && typeof offer.offerPrice === 'number' && Number.isFinite(offer.offerPrice)) {
+        const { error: offerError } = await supabase.from('product_offers').upsert(
+          {
+            product_id: product.id,
+            offer_price: offer.offerPrice,
+            label: offer.label?.trim() || 'Oferta',
+            starts_at: offer.startsAt || null,
+            ends_at: offer.endsAt || null,
+            active: true,
+          },
+          { onConflict: 'product_id' },
+        )
+        if (offerError) throw offerError
+      } else {
+        const { error: delOfferError } = await supabase
+          .from('product_offers')
+          .delete()
+          .eq('product_id', product.id)
+        if (delOfferError) throw delOfferError
+      }
+    }
+
+    await Promise.all([fetchAdminProducts(), fetchPublicProducts(true)])
+  }
+
+  async function updateProductStock(productId: string, stockQuantity: number) {
+    if (!supabase) throw new Error('Supabase no está configurado.')
+    const safeStock = Math.max(0, Math.floor(stockQuantity))
+
+    const { error } = await supabase
+      .from('products')
+      .update({ stock_quantity: safeStock })
+      .eq('id', productId)
+
+    if (error) throw error
+    await Promise.all([fetchAdminProducts(), fetchPublicProducts(true)])
+  }
+
+  async function toggleProductActive(product: Product) {
+    if (!supabase) throw new Error('Supabase no está configurado.')
+    const { error } = await supabase
+      .from('products')
+      .update({ active: product.active === false })
+      .eq('id', product.id)
+    if (error) throw error
+    await Promise.all([fetchAdminProducts(), fetchPublicProducts(true)])
+  }
+
+  async function deleteProduct(productId: string) {
+    if (!supabase) throw new Error('Supabase no está configurado.')
+    const { error } = await supabase.from('products').delete().eq('id', productId)
+    if (error) throw error
+    await Promise.all([fetchAdminProducts(), fetchPublicProducts(true)])
+  }
+
+  return {
+    categories,
+    subcategories,
+    products,
+    adminCategories,
+    adminSubcategories,
+    adminProducts,
+    productMap,
+    categoryMap,
+    hasAnyOffers,
+    isLoading,
+    isAdminLoading,
+    source,
+    errorMessage,
+    getSubcategoriesForCategory,
+    getAdminSubcategoriesForCategory,
+    fetchPublicProducts,
+    fetchAdminProducts,
+    saveCategory,
+    deleteCategory,
+    saveSubcategory,
+    deleteSubcategory,
+    saveProduct,
+    updateProductStock,
+    toggleProductActive,
+    deleteProduct,
+  }
+})

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onUnmounted, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import BrandLogo from '@/components/BrandLogo.vue'
 import { gsap, prefersReducedMotion } from '@/composables/useGsap'
 import { useIntro } from '@/composables/useIntro'
@@ -50,9 +51,12 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <p class="app-footer__note">
-        Pedidos atendidos directamente vía WhatsApp · {{ new Date().getFullYear() }}
-      </p>
+      <div class="app-footer__right">
+        <p class="app-footer__note">
+          Pedidos atendidos directamente vía WhatsApp · {{ new Date().getFullYear() }}
+        </p>
+        <RouterLink to="/admin" class="app-footer__admin">Admin</RouterLink>
+      </div>
     </div>
   </footer>
 </template>
@@ -91,9 +95,31 @@ onUnmounted(() => {
   color: var(--ink-secondary);
 }
 
+.app-footer__right {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  flex-wrap: wrap;
+}
+
 .app-footer__note {
   font-size: 0.82rem;
   color: var(--ink-muted);
+}
+
+.app-footer__admin {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  opacity: 0.7;
+  transition:
+    opacity 0.18s ease,
+    color 0.18s ease;
+}
+
+.app-footer__admin:hover {
+  opacity: 1;
+  color: var(--color-5);
 }
 
 @media (max-width: 640px) {

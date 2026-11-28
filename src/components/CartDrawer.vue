@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { gsap, prefersReducedMotion } from '@/composables/useGsap'
-import { CATEGORY_MAP } from '@/data/products'
+import { resolveCategoryLabel } from '@/data/products'
 import { useCartStore } from '@/stores/cart'
+import { useCatalogStore } from '@/stores/catalog'
+import { getEffectivePrice } from '@/types/catalog'
 import { buildWhatsAppBusinessCatalogUrl, formatPrice } from '@/utils/whatsapp'
 
 const cart = useCartStore()
+const catalog = useCatalogStore()
 const drawerRef = ref<HTMLElement | null>(null)
 const backdropRef = ref<HTMLElement | null>(null)
 let drawerCtx: gsap.Context | undefined
@@ -160,7 +163,10 @@ onUnmounted(() => {
                   <div class="cart-item__top">
                     <div>
                       <span class="cart-item__type">
-                        {{ CATEGORY_MAP[item.product.type].label }}
+                        {{ resolveCategoryLabel(item.product, catalog.categories) }}
+                        <template v-if="item.product.subcategoryName">
+                          · {{ item.product.subcategoryName }}
+                        </template>
                       </span>
                       <h3 class="cart-item__title">{{ item.product.title }}</h3>
                     </div>
@@ -202,6 +208,7 @@ onUnmounted(() => {
                       <button
                         type="button"
                         class="cart-stepper__btn"
+                        :disabled="item.quantity >= item.product.stockQuantity"
                         :aria-label="`Aumentar cantidad de ${item.product.title}`"
                         @click="cart.incrementItem(item.product.id)"
                       >
@@ -211,10 +218,10 @@ onUnmounted(() => {
 
                     <div class="cart-item__prices">
                       <span class="cart-item__unit tabular-nums">
-                        {{ formatPrice(item.product.price) }} c/u
+                        {{ formatPrice(getEffectivePrice(item.product)) }} c/u
                       </span>
                       <strong class="cart-item__line-total tabular-nums">
-                        {{ formatPrice(item.product.price * item.quantity) }}
+                        {{ formatPrice(getEffectivePrice(item.product) * item.quantity) }}
                       </strong>
                     </div>
                   </div>

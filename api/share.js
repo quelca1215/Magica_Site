@@ -21,9 +21,63 @@ const LOCALE = 'es-US'
 const CATEGORY_MAP = Object.fromEntries(
   (catalog.categories || []).map((cat) => [cat.id, cat]),
 )
-const PRODUCT_MAP = Object.fromEntries(
+const STATIC_PRODUCT_MAP = Object.fromEntries(
   (catalog.products || []).map((product) => [product.id, product]),
 )
+
+async function loadLiveProductMap() {
+  const supabaseUrl = String(
+    process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '',
+  ).trim()
+  const supabaseKey = String(
+    process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '',
+  ).trim()
+
+  if (!supabaseUrl || !supabaseKey || typeof fetch !== 'function') {
+    return STATIC_PRODUCT_MAP
+  }
+
+  try {
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 2500)
+    const response = await fetch(
+      `${supabaseUrl.replace(/\/+$/, '')}/rest/v1/v_catalog_products?select=id,title,category_slug,category_name,subcategory_name,short_description,price,effective_price,is_on_sale,offer_label,discount_percent,image,active&active=eq.true`,
+      {
+        headers: {
+          apikey: supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`,
+        },
+        signal: controller.signal,
+      },
+    )
+    clearTimeout(timeoutId)
+
+    if (!response.ok) return STATIC_PRODUCT_MAP
+    const rows = await response.json()
+    if (!Array.isArray(rows) || rows.length === 0) return STATIC_PRODUCT_MAP
+
+    const merged = { ...STATIC_PRODUCT_MAP }
+    for (const row of rows) {
+      if (!row?.id) continue
+      const effectivePrice = Number(row.effective_price ?? row.price) || 0
+      merged[row.id] = {
+        id: row.id,
+        title: row.title,
+        type: row.category_slug || 'catalogo',
+        categoryName: row.category_name || '',
+        subcategoryName: row.subcategory_name || '',
+        shortDescription: row.short_description || '',
+        price: effectivePrice,
+        isOnSale: Boolean(row.is_on_sale),
+        discountPercent: row.discount_percent ?? null,
+        image: row.image,
+      }
+    }
+    return merged
+  } catch {
+    return STATIC_PRODUCT_MAP
+  }
+}
 
 const CRAWLER_UA_PATTERN =
   /whatsapp|facebookexternalhit|facebot|twitterbot|telegrambot|discordbot|slackbot|linkedinbot|pinterest|skypeuripreview|vkshare|embedly|quora link preview|applebot|googlebot|bingbot|crawler|spider|preview/i
@@ -76,13 +130,13 @@ function toAbsoluteUrl(origin, pathOrUrl) {
   return `${origin.replace(/\/+$/, '')}${normalizedPath}`
 }
 
-function parseOrderItems(raw) {
+function parseOrderItems(raw, productMap) {
   if (!raw) return []
   const result = []
   for (const segment of raw.split(',')) {
     const [rawId, rawQty] = segment.split(':')
     const id = (rawId || '').trim()
-    const product = PRODUCT_MAP[id]
+    const product = productMap[id]
     if (!product) continue
     const qty = Math.max(1, Math.min(99, Math.floor(Number(rawQty) || 1)))
     result.push({ product, quantity: qty })
@@ -151,11 +205,12 @@ export function buildOgHtml({
 </html>`
 }
 
-export default function handler(req, res) {
+export default async function handler(req, res) {
   const origin = resolveOrigin(req)
   const type = getQueryParam(req, 'type') || 'product'
   const userAgent = String(req.headers?.['user-agent'] || '')
   const isCrawler = CRAWLER_UA_PATTERN.test(userAgent)
+  const productMap = isCrawler ? await loadLiveProductMap() : STATIC_PRODUCT_MAP
 
   const defaultImage = toAbsoluteUrl(
     origin,
@@ -176,16 +231,24 @@ export default function handler(req, res) {
   if (type === 'product') {
     const id = getQueryParam(req, 'id').trim()
     const qty = Math.max(1, Math.min(99, Math.floor(Number(getQueryParam(req, 'qty')) || 1)))
-    const product = PRODUCT_MAP[id]
+    const product = productMap[id]
 
     if (product) {
-      const categoryLabel = CATEGORY_MAP[product.type]?.label || 'Catálogo'
+      const catName = product.categoryName || CATEGORY_MAP[product.type]?.label || 'Catálogo'
+      const categoryLabel = product.subcategoryName
+        ? `${catName} · ${product.subcategoryName}`
+        : catName
       const total = product.price * qty
+      const offerSuffix = product.isOnSale
+        ? product.discountPercent
+          ? ` (-${product.discountPercent}% OFERTA)`
+          : ' (OFERTA)'
+        : ''
       const qtySuffix = qty > 1 ? ` (${qty}x · Total ${formatPrice(total)})` : ''
       const queryPart = qty > 1 ? `?qty=${qty}` : ''
 
       meta = {
-        title: `${product.title} · ${formatPrice(product.price)}${qtySuffix} | ${BRAND_NAME}`,
+        title: `${product.title} · ${formatPrice(product.price)}${offerSuffix}${qtySuffix} | ${BRAND_NAME}`,
         description: `${categoryLabel} — ${product.shortDescription}`,
         image: toAbsoluteUrl(origin, product.image),
         imageAlt: product.title,
@@ -194,11 +257,13 @@ export default function handler(req, res) {
         priceAmount: product.price,
         redirectUrl: `/?producto=${encodeURIComponent(product.id)}${qty > 1 ? `&qty=${qty}` : ''}`,
       }
+    } else if (!isCrawler && id) {
+      meta.redirectUrl = `/?producto=${encodeURIComponent(id)}${qty > 1 ? `&qty=${qty}` : ''}`
     }
   } else if (type === 'order') {
     const rawItems = getQueryParam(req, 'items').trim()
     const customerName = getQueryParam(req, 'cliente').trim()
-    const parsedItems = parseOrderItems(rawItems)
+    const parsedItems = parseOrderItems(rawItems, productMap)
 
     if (parsedItems.length > 0) {
       const totalQty = parsedItems.reduce((sum, entry) => sum + entry.quantity, 0)
@@ -227,6 +292,10 @@ export default function handler(req, res) {
         priceAmount: totalAmount,
         redirectUrl: `/?${appParams.toString()}`,
       }
+    } else if (!isCrawler && rawItems) {
+      const appParams = new URLSearchParams({ pedido: rawItems })
+      if (customerName) appParams.set('cliente', customerName)
+      meta.redirectUrl = `/?${appParams.toString()}`
     }
   }
 

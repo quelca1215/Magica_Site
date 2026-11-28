@@ -1,7 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { PRODUCTS } from '@/data/products'
-import type { CartItem, Product } from '@/types/catalog'
+import { getEffectivePrice, type CartItem, type Product } from '@/types/catalog'
 import {
   buildCardOnlyWhatsAppUrl,
   buildCartOrderMessage,
@@ -87,7 +87,7 @@ export const useCartStore = defineStore('cart', () => {
   const distinctCount = computed(() => items.value.length)
 
   const subtotal = computed(() =>
-    items.value.reduce((sum, item) => sum + item.product.price * item.quantity, 0),
+    items.value.reduce((sum, item) => sum + getEffectivePrice(item.product) * item.quantity, 0),
   )
 
   const isEmpty = computed(() => items.value.length === 0)
@@ -129,13 +129,24 @@ export const useCartStore = defineStore('cart', () => {
   }
 
   function addItem(product: Product, quantity: number = 1) {
+    const maxStock = typeof product.stockQuantity === 'number' ? product.stockQuantity : 99
+    if (maxStock <= 0) {
+      showToast(`"${product.title}" está agotado`)
+      return
+    }
+
     const safeQty = Math.max(1, Math.floor(quantity))
     const existing = items.value.find((item) => item.product.id === product.id)
 
     if (existing) {
-      existing.quantity += safeQty
+      const nextQty = Math.min(maxStock, existing.quantity + safeQty)
+      if (nextQty === existing.quantity) {
+        showToast(`Stock máximo disponible (${maxStock} u.)`)
+        return
+      }
+      existing.quantity = nextQty
     } else {
-      items.value.push({ product, quantity: safeQty })
+      items.value.push({ product, quantity: Math.min(maxStock, safeQty) })
     }
 
     lastAddedAt.value = Date.now()
@@ -145,6 +156,12 @@ export const useCartStore = defineStore('cart', () => {
   function incrementItem(productId: string) {
     const existing = items.value.find((item) => item.product.id === productId)
     if (existing) {
+      const maxStock =
+        typeof existing.product.stockQuantity === 'number' ? existing.product.stockQuantity : 99
+      if (existing.quantity >= maxStock) {
+        showToast(`Stock máximo disponible (${maxStock} u.)`)
+        return
+      }
       existing.quantity += 1
       lastAddedAt.value = Date.now()
     }
@@ -194,6 +211,49 @@ export const useCartStore = defineStore('cart', () => {
     cardSenderItems.value = null
   }
 
+  function rehydrateFromCatalog(liveProducts: Product[]) {
+    if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return
+    if (liveProducts.length === 0) return
+
+    const productMap = new Map(liveProducts.map((product) => [product.id, product]))
+    if (items.value.length > 0) {
+      items.value = items.value.map((entry) => {
+        const fresh = productMap.get(entry.product.id)
+        return fresh ? { product: fresh, quantity: entry.quantity } : entry
+      })
+      return
+    }
+
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY)
+      if (!raw) return
+      const parsed: unknown = JSON.parse(raw)
+      if (!Array.isArray(parsed)) return
+
+      const restored: CartItem[] = []
+      for (const entry of parsed) {
+        if (
+          typeof entry === 'object' &&
+          entry !== null &&
+          'productId' in entry &&
+          'quantity' in entry
+        ) {
+          const row = entry as StoredCartRow
+          const product = productMap.get(String(row.productId))
+          const qty = Number(row.quantity)
+          if (product && Number.isFinite(qty) && qty > 0) {
+            restored.push({ product, quantity: Math.floor(qty) })
+          }
+        }
+      }
+      if (restored.length > 0) {
+        items.value = restored
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
   return {
     items,
     isOpen,
@@ -218,6 +278,7 @@ export const useCartStore = defineStore('cart', () => {
     closeCart,
     openCardSender,
     closeCardSender,
+    rehydrateFromCatalog,
     dismissToast,
   }
 })

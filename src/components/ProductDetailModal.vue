@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { gsap, prefersReducedMotion } from '@/composables/useGsap'
-import { CATEGORY_MAP } from '@/data/products'
+import { resolveCategoryLabel } from '@/data/products'
 import { useCartStore } from '@/stores/cart'
-import type { Product } from '@/types/catalog'
+import { useCatalogStore } from '@/stores/catalog'
+import { getDiscountPercent, getEffectivePrice, type Product } from '@/types/catalog'
 import { buildCardOnlyWhatsAppUrl, formatPrice } from '@/utils/whatsapp'
 
 interface Props {
@@ -20,11 +21,17 @@ const emit = defineEmits<{
 }>()
 
 const cart = useCartStore()
+const catalog = useCatalogStore()
 const quantity = ref(1)
 const panelRef = ref<HTMLElement | null>(null)
 let modalCtx: gsap.Context | undefined
 
-const category = computed(() => (props.product ? CATEGORY_MAP[props.product.type] : null))
+const categoryLabel = computed(() =>
+  props.product ? resolveCategoryLabel(props.product, catalog.categories) : null,
+)
+const effectivePrice = computed(() => (props.product ? getEffectivePrice(props.product) : 0))
+const discountPercent = computed(() => (props.product ? getDiscountPercent(props.product) : null))
+const isOutOfStock = computed(() => (props.product ? props.product.stockQuantity <= 0 : false))
 
 const directCardWhatsAppUrl = computed(() => {
   if (!props.product) return '#'
@@ -51,7 +58,8 @@ watch(
     }
 
     if (current) {
-      quantity.value = Math.max(1, props.initialQuantity || 1)
+      const maxStock = Math.max(1, current.stockQuantity || 1)
+      quantity.value = Math.min(maxStock, Math.max(1, props.initialQuantity || 1))
       await nextTick()
       if (panelRef.value && !prefersReducedMotion()) {
         modalCtx?.revert()
@@ -130,19 +138,40 @@ onUnmounted(() => {
 
           <div class="modal-body">
             <div class="modal-badges">
-              <span v-if="category" class="type-chip">
-                {{ category.label }}
+              <span v-if="categoryLabel" class="type-chip">
+                {{ categoryLabel }}
               </span>
-              <span v-if="product.badge" class="modal-badge-note">{{ product.badge }}</span>
+              <span v-if="product.subcategoryName" class="sub-chip">
+                {{ product.subcategoryName }}
+              </span>
+              <span v-if="product.isOnSale" class="modal-badge-offer">
+                {{ discountPercent ? `-${discountPercent}% OFERTA` : product.offerLabel || 'Oferta' }}
+              </span>
+              <span v-else-if="product.badge" class="modal-badge-note">{{ product.badge }}</span>
             </div>
 
             <h2 :id="`modal-title-${product.id}`" class="modal-title">{{ product.title }}</h2>
 
-            <p class="modal-price tabular-nums">{{ formatPrice(product.price) }}</p>
+            <div class="modal-price-block">
+              <span v-if="product.isOnSale" class="modal-old-price tabular-nums">
+                {{ formatPrice(product.price) }}
+              </span>
+              <p class="modal-price tabular-nums" :class="{ 'modal-price--offer': product.isOnSale }">
+                {{ formatPrice(effectivePrice) }}
+              </p>
+            </div>
+
+            <p class="modal-stock tabular-nums" :class="{ 'is-empty': isOutOfStock }">
+              {{
+                isOutOfStock
+                  ? 'Producto actualmente agotado'
+                  : `Stock disponible: ${product.stockQuantity} ${product.stockQuantity === 1 ? 'unidad' : 'unidades'}`
+              }}
+            </p>
 
             <p class="modal-description">{{ product.fullDescription }}</p>
 
-            <div class="modal-qty-row">
+            <div v-if="!isOutOfStock" class="modal-qty-row">
               <span class="modal-qty-label">Cantidad</span>
               <div class="qty-picker">
                 <button
@@ -157,8 +186,9 @@ onUnmounted(() => {
                 <button
                   type="button"
                   class="qty-picker__btn"
+                  :disabled="quantity >= product.stockQuantity"
                   aria-label="Aumentar cantidad"
-                  @click="quantity += 1"
+                  @click="quantity = Math.min(product.stockQuantity, quantity + 1)"
                 >
                   +
                 </button>
@@ -166,13 +196,22 @@ onUnmounted(() => {
             </div>
 
             <div class="modal-actions">
-              <button type="button" class="modal-btn-primary" @click="addAndClose">
-                <span>Agregar al carrito</span>
-                <span class="modal-btn-primary__dot" aria-hidden="true">·</span>
-                <span class="tabular-nums">{{ formatPrice(product.price * quantity) }}</span>
+              <button
+                type="button"
+                class="modal-btn-primary"
+                :disabled="isOutOfStock"
+                @click="addAndClose"
+              >
+                <template v-if="isOutOfStock">Producto agotado</template>
+                <template v-else>
+                  <span>Agregar al carrito</span>
+                  <span class="modal-btn-primary__dot" aria-hidden="true">·</span>
+                  <span class="tabular-nums">{{ formatPrice(effectivePrice * quantity) }}</span>
+                </template>
               </button>
 
               <a
+                v-if="!isOutOfStock"
                 :href="directCardWhatsAppUrl"
                 target="_blank"
                 rel="noopener noreferrer"
@@ -318,6 +357,52 @@ onUnmounted(() => {
   background: var(--color-3);
   padding: 0.2rem 0.6rem;
   border-radius: var(--radius-pill);
+}
+
+.sub-chip {
+  display: inline-flex;
+  padding: 0.2rem 0.58rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: rgba(195, 177, 225, 0.32);
+  color: var(--color-5);
+}
+
+.modal-badge-offer {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #ffffff;
+  background: #d9467a;
+  padding: 0.2rem 0.65rem;
+  border-radius: var(--radius-pill);
+}
+
+.modal-price-block {
+  display: flex;
+  align-items: baseline;
+  gap: 0.65rem;
+}
+
+.modal-old-price {
+  font-size: 1.05rem;
+  color: var(--ink-muted);
+  text-decoration: line-through;
+}
+
+.modal-price--offer {
+  color: #c72c64;
+}
+
+.modal-stock {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.modal-stock.is-empty {
+  color: #a62639;
+  font-weight: 700;
 }
 
 .modal-title {

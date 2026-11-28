@@ -1,6 +1,6 @@
 import { storeConfig } from '@/config/store'
-import { CATEGORY_MAP } from '@/data/products'
-import type { CartItem } from '@/types/catalog'
+import { resolveCategoryLabel } from '@/data/products'
+import { getEffectivePrice, type CartItem } from '@/types/catalog'
 import { formatPrice } from '@/utils/whatsapp'
 
 const CARD_WIDTH = 960
@@ -366,7 +366,7 @@ export async function generateOrderCardBlob(
     const bodyWidth = cardWidth - 40
     const catY = cardY + PHOTO_HEIGHT + 18
 
-    const categoryLabel = (CATEGORY_MAP[item.product.type]?.label ?? item.product.type).toUpperCase()
+    const categoryLabel = resolveCategoryLabel(item.product).toUpperCase()
     ctx.font = `700 12px ${FONT_FAMILY}`
     const catPillW = Math.min(bodyWidth, ctx.measureText(categoryLabel).width + 20)
     traceRoundedRect(ctx, bodyX, catY, catPillW, 24, 12)
@@ -397,15 +397,16 @@ export async function generateOrderCardBlob(
     ctx.stroke()
 
     // Unit price left & subtotal right
+    const unitPrice = getEffectivePrice(item.product)
     ctx.textAlign = 'left'
     ctx.fillStyle = 'rgba(74, 78, 105, 0.68)'
     ctx.font = `600 15px ${FONT_FAMILY}`
-    ctx.fillText(`${formatPrice(item.product.price)} c/u`, bodyX, priceRowY)
+    ctx.fillText(`${formatPrice(unitPrice)} c/u`, bodyX, priceRowY)
 
     ctx.textAlign = 'right'
     ctx.fillStyle = '#4A4E69'
     ctx.font = `800 22px ${FONT_FAMILY}`
-    ctx.fillText(formatPrice(item.product.price * item.quantity), bodyX + bodyWidth, priceRowY)
+    ctx.fillText(formatPrice(unitPrice * item.quantity), bodyX + bodyWidth, priceRowY)
   })
 
   let cursorY = gridStartY + gridHeight
@@ -700,7 +701,7 @@ export async function generateSingleProductCardBlob(
   const bodyW = innerWidth - 56
   const bodyTop = cardTop + photoH + 24
 
-  const categoryLabel = (CATEGORY_MAP[item.product.type]?.label ?? item.product.type).toUpperCase()
+  const categoryLabel = resolveCategoryLabel(item.product).toUpperCase()
   ctx.font = `700 13px ${FONT_FAMILY}`
   const catW = Math.min(bodyW, ctx.measureText(categoryLabel).width + 24)
   traceRoundedRect(ctx, bodyX, bodyTop, catW, 28, 14)
@@ -735,15 +736,16 @@ export async function generateSingleProductCardBlob(
   ctx.lineWidth = 1.2
   ctx.stroke()
 
+  const singleUnitPrice = getEffectivePrice(item.product)
   ctx.textAlign = 'left'
   ctx.fillStyle = 'rgba(74, 78, 105, 0.72)'
   ctx.font = `600 17px ${FONT_FAMILY}`
-  ctx.fillText(`${formatPrice(item.product.price)} c/u · ${item.quantity} u.`, bodyX, priceY)
+  ctx.fillText(`${formatPrice(singleUnitPrice)} c/u · ${item.quantity} u.`, bodyX, priceY)
 
   ctx.textAlign = 'right'
   ctx.fillStyle = '#542883'
   ctx.font = `800 30px ${FONT_FAMILY}`
-  ctx.fillText(formatPrice(item.product.price * item.quantity), bodyX + bodyW, priceY)
+  ctx.fillText(formatPrice(singleUnitPrice * item.quantity), bodyX + bodyW, priceY)
 
   let cursorY = cardTop + cardH
 

@@ -63,4 +63,28 @@ describe('useCartStore', () => {
     const hydratedCart = useCartStore()
     expect(hydratedCart.getQuantity(cup.id)).toBe(2)
   })
+
+  it('uses offer price for subtotal and enforces product stock limits', () => {
+    const cart = useCartStore()
+    const base = PRODUCTS[0]!
+    const discountedLimited = {
+      ...base,
+      id: 'tenis-oferta',
+      price: 100,
+      isOnSale: true,
+      offerPrice: 75,
+      stockQuantity: 2,
+    }
+
+    cart.addItem(discountedLimited, 5)
+    expect(cart.getQuantity('tenis-oferta')).toBe(2)
+    expect(cart.subtotal).toBe(150)
+
+    cart.incrementItem('tenis-oferta')
+    expect(cart.getQuantity('tenis-oferta')).toBe(2)
+
+    const soldOut = { ...base, id: 'tenis-agotado', stockQuantity: 0 }
+    cart.addItem(soldOut, 1)
+    expect(cart.getQuantity('tenis-agotado')).toBe(0)
+  })
 })

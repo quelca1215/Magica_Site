@@ -1,22 +1,40 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import type { CategoryDefinition, ProductCategoryId, SortOption } from '@/types/catalog'
+import type {
+  CategoryDefinition,
+  ProductCategoryId,
+  SortOption,
+  SubcategoryDefinition,
+} from '@/types/catalog'
 
 interface Props {
   searchQuery: string
   selectedCategory: 'all' | ProductCategoryId
+  selectedSubcategory?: 'all' | string
+  onlyOffers?: boolean
   sortBy: SortOption
   categories: CategoryDefinition[]
-  categoryCounts: Record<ProductCategoryId, number>
+  subcategories?: SubcategoryDefinition[]
+  categoryCounts: Record<string, number>
+  subcategoryCounts?: Record<string, number>
+  offersCount?: number
   totalProducts: number
   filteredCount: number
 }
 
-defineProps<Props>()
+withDefaults(defineProps<Props>(), {
+  selectedSubcategory: 'all',
+  onlyOffers: false,
+  subcategories: () => [],
+  subcategoryCounts: () => ({}),
+  offersCount: 0,
+})
 
 const emit = defineEmits<{
   'update:searchQuery': [value: string]
   'update:selectedCategory': [value: 'all' | ProductCategoryId]
+  'update:selectedSubcategory': [value: 'all' | string]
+  'update:onlyOffers': [value: boolean]
   'update:sortBy': [value: SortOption]
   reset: []
 }>()
@@ -77,7 +95,7 @@ onUnmounted(() => {
           :value="searchQuery"
           type="search"
           class="search-field__input"
-          placeholder="Buscar velas, sérums, tazas, accesorios..."
+          placeholder="Buscar por nombre, categoría o descripción..."
           autocomplete="off"
           @input="onSearchInput"
         />
@@ -138,17 +156,35 @@ onUnmounted(() => {
     </div>
 
     <div class="filters-bottom">
-      <div class="category-pills-scroll" role="group" aria-label="Filtrar por tipo de producto">
+      <div class="category-pills-scroll" role="group" aria-label="Filtrar por categoría">
         <button
           type="button"
           class="category-pill"
-          :class="{ 'is-active': selectedCategory === 'all' }"
-          :aria-pressed="selectedCategory === 'all'"
-          @click="emit('update:selectedCategory', 'all')"
+          :class="{ 'is-active': selectedCategory === 'all' && !onlyOffers }"
+          :aria-pressed="selectedCategory === 'all' && !onlyOffers"
+          @click="
+            () => {
+              emit('update:selectedCategory', 'all')
+              emit('update:onlyOffers', false)
+            }
+          "
         >
           <span class="category-pill__dot category-pill__dot--all" aria-hidden="true"></span>
           <span>Todos</span>
           <span class="category-pill__count tabular-nums">{{ totalProducts }}</span>
+        </button>
+
+        <button
+          v-if="offersCount > 0"
+          type="button"
+          class="category-pill category-pill--offer"
+          :class="{ 'is-active': onlyOffers }"
+          :aria-pressed="onlyOffers"
+          @click="emit('update:onlyOffers', !onlyOffers)"
+        >
+          <span class="category-pill__dot category-pill__dot--offer" aria-hidden="true"></span>
+          <span>En oferta</span>
+          <span class="category-pill__count tabular-nums">{{ offersCount }}</span>
         </button>
 
         <button
@@ -162,7 +198,7 @@ onUnmounted(() => {
         >
           <span class="category-pill__dot" aria-hidden="true"></span>
           <span>{{ cat.label }}</span>
-          <span class="category-pill__count tabular-nums">{{ categoryCounts[cat.id] }}</span>
+          <span class="category-pill__count tabular-nums">{{ categoryCounts[cat.id] ?? 0 }}</span>
         </button>
       </div>
 
@@ -172,12 +208,50 @@ onUnmounted(() => {
           <strong class="tabular-nums">{{ totalProducts }}</strong>
         </span>
         <button
-          v-if="searchQuery || selectedCategory !== 'all' || sortBy !== 'featured'"
+          v-if="
+            searchQuery ||
+            selectedCategory !== 'all' ||
+            selectedSubcategory !== 'all' ||
+            onlyOffers ||
+            sortBy !== 'featured'
+          "
           type="button"
           class="results-meta__reset"
           @click="emit('reset')"
         >
           Restablecer filtros
+        </button>
+      </div>
+    </div>
+
+    <!-- Subcategorías dinámicas: solo se muestran si la categoría elegida tiene subcategorías -->
+    <div
+      v-if="subcategories.length > 0"
+      class="subcategories-row"
+      role="group"
+      aria-label="Filtrar por subcategoría"
+    >
+      <span class="subcategories-row__label">Subcategoría:</span>
+      <div class="category-pills-scroll">
+        <button
+          type="button"
+          class="sub-pill"
+          :class="{ 'is-active': selectedSubcategory === 'all' }"
+          @click="emit('update:selectedSubcategory', 'all')"
+        >
+          Todas
+        </button>
+
+        <button
+          v-for="sub in subcategories"
+          :key="sub.id"
+          type="button"
+          class="sub-pill"
+          :class="{ 'is-active': selectedSubcategory === sub.id }"
+          @click="emit('update:selectedSubcategory', sub.id)"
+        >
+          <span>{{ sub.label }}</span>
+          <span class="category-pill__count tabular-nums">{{ subcategoryCounts[sub.id] ?? 0 }}</span>
         </button>
       </div>
     </div>
@@ -188,7 +262,7 @@ onUnmounted(() => {
 .catalog-filters {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 0.95rem;
   padding: 1.15rem;
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
@@ -338,13 +412,12 @@ onUnmounted(() => {
   flex-wrap: wrap;
 }
 
-/* Horizontal scrollable track on tablet & mobile */
 .category-pills-scroll {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   overflow-x: auto;
-  padding: 0.2rem 0.1rem 0.4rem;
+  padding: 0.2rem 0.1rem 0.35rem;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
   max-width: 100%;
@@ -390,6 +463,18 @@ onUnmounted(() => {
   color: var(--color-1);
 }
 
+.category-pill--offer {
+  background: rgba(255, 214, 224, 0.55);
+  border-color: var(--color-3);
+  color: var(--color-5);
+}
+
+.category-pill--offer.is-active {
+  background: var(--color-5);
+  border-color: var(--color-5);
+  color: var(--color-1);
+}
+
 .category-pill__dot {
   width: 8px;
   height: 8px;
@@ -402,6 +487,10 @@ onUnmounted(() => {
   background: var(--color-3);
 }
 
+.category-pill__dot--offer {
+  background: #d9467a;
+}
+
 .category-pill.is-active .category-pill__dot {
   background: var(--color-3);
 }
@@ -409,6 +498,51 @@ onUnmounted(() => {
 .category-pill__count {
   font-size: 0.76rem;
   opacity: 0.8;
+}
+
+.subcategories-row {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding-top: 0.65rem;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.subcategories-row__label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.sub-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.34rem 0.78rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease;
+}
+
+.sub-pill:hover {
+  border-color: var(--color-4);
+  color: var(--color-5);
+}
+
+.sub-pill.is-active {
+  background: var(--color-3);
+  border-color: var(--color-4);
+  color: var(--color-5);
 }
 
 .results-meta {
@@ -436,7 +570,7 @@ onUnmounted(() => {
 @media (max-width: 640px) {
   .catalog-filters {
     padding: 0.95rem;
-    gap: 0.85rem;
+    gap: 0.8rem;
   }
 
   .filters-top {
@@ -465,6 +599,12 @@ onUnmounted(() => {
 
   .search-field__shortcut {
     display: none;
+  }
+
+  .subcategories-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.35rem;
   }
 }
 </style>

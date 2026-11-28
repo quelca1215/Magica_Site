@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { CATEGORY_MAP } from '@/data/products'
+import { resolveCategoryLabel } from '@/data/products'
 import { useCartStore } from '@/stores/cart'
-import type { Product } from '@/types/catalog'
+import { useCatalogStore } from '@/stores/catalog'
+import { getDiscountPercent, getEffectivePrice, type Product } from '@/types/catalog'
 import { buildCardOnlyWhatsAppUrl, formatPrice } from '@/utils/whatsapp'
 
 interface Props {
@@ -19,9 +20,16 @@ const emit = defineEmits<{
 }>()
 
 const cart = useCartStore()
+const catalog = useCatalogStore()
 
-const category = computed(() => CATEGORY_MAP[props.product.type])
+const categoryLabel = computed(() => resolveCategoryLabel(props.product, catalog.categories))
 const quantityInCart = computed(() => cart.getQuantity(props.product.id))
+const effectivePrice = computed(() => getEffectivePrice(props.product))
+const discountPercent = computed(() => getDiscountPercent(props.product))
+const isOutOfStock = computed(() => props.product.stockQuantity <= 0)
+const isLowStock = computed(
+  () => props.product.stockQuantity > 0 && props.product.stockQuantity <= 5,
+)
 
 const directCardWhatsAppUrl = computed(() =>
   buildCardOnlyWhatsAppUrl([
@@ -33,13 +41,25 @@ const directCardWhatsAppUrl = computed(() =>
 )
 
 const badgeToneClass = computed(() => {
+  if (props.product.isOnSale) return 'badge--offer'
   if (props.product.badge === 'Nuevo') return 'badge--secondary'
   return 'badge--accent'
+})
+
+const topBadgeText = computed(() => {
+  if (props.product.isOnSale) {
+    return discountPercent.value ? `-${discountPercent.value}%` : props.product.offerLabel || 'Oferta'
+  }
+  return props.product.badge || null
 })
 </script>
 
 <template>
-  <article class="product-card" data-testid="product-card">
+  <article
+    class="product-card"
+    :class="{ 'is-out-of-stock': isOutOfStock }"
+    data-testid="product-card"
+  >
     <div class="product-card__media">
       <button
         type="button"
@@ -56,8 +76,9 @@ const badgeToneClass = computed(() => {
         />
       </button>
 
-      <span v-if="product.badge" class="product-card__badge" :class="badgeToneClass">
-        {{ product.badge }}
+      <span v-if="isOutOfStock" class="product-card__badge badge--soldout">Agotado</span>
+      <span v-else-if="topBadgeText" class="product-card__badge" :class="badgeToneClass">
+        {{ topBadgeText }}
       </span>
 
       <button
@@ -88,7 +109,10 @@ const badgeToneClass = computed(() => {
     <div class="product-card__body">
       <div class="product-card__meta">
         <span class="type-chip">
-          {{ category.label }}
+          {{ categoryLabel }}
+        </span>
+        <span v-if="product.subcategoryName" class="sub-chip">
+          {{ product.subcategoryName }}
         </span>
       </div>
 
@@ -100,17 +124,55 @@ const badgeToneClass = computed(() => {
 
       <p class="product-card__description">{{ product.shortDescription }}</p>
 
+      <div class="product-card__stock-row">
+        <span
+          class="stock-pill tabular-nums"
+          :class="{
+            'stock-pill--empty': isOutOfStock,
+            'stock-pill--low': isLowStock,
+          }"
+        >
+          {{
+            isOutOfStock
+              ? 'Sin stock'
+              : isLowStock
+                ? `¡Solo ${product.stockQuantity} en stock!`
+                : `${product.stockQuantity} disponibles`
+          }}
+        </span>
+      </div>
+
       <div class="product-card__price-row">
-        <span class="product-card__price tabular-nums">{{ formatPrice(product.price) }}</span>
+        <div class="price-stack">
+          <span v-if="product.isOnSale" class="product-card__old-price tabular-nums">
+            {{ formatPrice(product.price) }}
+          </span>
+          <span
+            class="product-card__price tabular-nums"
+            :class="{ 'product-card__price--offer': product.isOnSale }"
+          >
+            {{ formatPrice(effectivePrice) }}
+          </span>
+        </div>
+
         <span v-if="quantityInCart > 0" class="product-card__in-cart">
           <span class="in-cart-dot" aria-hidden="true"></span>
-          <span>{{ quantityInCart }} en carrito</span>
+          <span>{{ quantityInCart }}</span>
         </span>
       </div>
 
       <div class="product-card__actions">
         <button
-          v-if="quantityInCart === 0"
+          v-if="isOutOfStock"
+          type="button"
+          class="btn-add btn-add--disabled"
+          disabled
+        >
+          Agotado
+        </button>
+
+        <button
+          v-else-if="quantityInCart === 0"
           type="button"
           class="btn-add"
           @click="cart.addItem(product, 1)"
@@ -147,6 +209,7 @@ const badgeToneClass = computed(() => {
           <button
             type="button"
             class="qty-stepper__btn"
+            :disabled="quantityInCart >= product.stockQuantity"
             :aria-label="`Sumar una unidad de ${product.title}`"
             @click="cart.incrementItem(product.id)"
           >
@@ -155,6 +218,7 @@ const badgeToneClass = computed(() => {
         </div>
 
         <a
+          v-if="!isOutOfStock"
           :href="directCardWhatsAppUrl"
           target="_blank"
           rel="noopener noreferrer"
@@ -198,6 +262,10 @@ const badgeToneClass = computed(() => {
     box-shadow 0.28s ease,
     border-color 0.28s ease;
   position: relative;
+}
+
+.product-card.is-out-of-stock {
+  opacity: 0.78;
 }
 
 .product-card:hover {
@@ -244,7 +312,7 @@ const badgeToneClass = computed(() => {
   font-weight: 700;
   letter-spacing: 0.02em;
   pointer-events: none;
-  box-shadow: 0 4px 10px rgba(74, 78, 105, 0.12);
+  box-shadow: 0 4px 10px rgba(74, 78, 105, 0.14);
 }
 
 .badge--accent {
@@ -255,6 +323,16 @@ const badgeToneClass = computed(() => {
 .badge--secondary {
   background: var(--color-4);
   color: var(--color-5);
+}
+
+.badge--offer {
+  background: #d9467a;
+  color: #ffffff;
+}
+
+.badge--soldout {
+  background: rgba(74, 78, 105, 0.88);
+  color: #ffffff;
 }
 
 .product-card__quickview {
@@ -299,13 +377,14 @@ const badgeToneClass = computed(() => {
   display: flex;
   flex-direction: column;
   padding: 1rem 1.05rem 1.15rem;
-  gap: 0.48rem;
+  gap: 0.44rem;
 }
 
 .product-card__meta {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.35rem;
 }
 
 .type-chip {
@@ -318,6 +397,17 @@ const badgeToneClass = computed(() => {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   background: var(--color-2);
+  color: var(--color-5);
+}
+
+.sub-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.5rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.66rem;
+  font-weight: 600;
+  background: rgba(195, 177, 225, 0.28);
   color: var(--color-5);
 }
 
@@ -353,19 +443,57 @@ const badgeToneClass = computed(() => {
   overflow: hidden;
 }
 
+.product-card__stock-row {
+  display: flex;
+  align-items: center;
+}
+
+.stock-pill {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.stock-pill--low {
+  color: #b45309;
+  font-weight: 700;
+}
+
+.stock-pill--empty {
+  color: #a62639;
+  font-weight: 700;
+}
+
 .product-card__price-row {
   margin-top: auto;
-  padding-top: 0.3rem;
+  padding-top: 0.25rem;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 0.4rem;
 }
 
+.price-stack {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.product-card__old-price {
+  font-size: 0.84rem;
+  color: var(--ink-muted);
+  text-decoration: line-through;
+}
+
 .product-card__price {
   font-size: 1.15rem;
   font-weight: 700;
   color: var(--ink-primary);
+}
+
+.product-card__price--offer {
+  color: #c72c64;
 }
 
 .product-card__in-cart {
@@ -414,13 +542,19 @@ const badgeToneClass = computed(() => {
     transform 0.15s ease;
 }
 
-.btn-add:hover {
+.btn-add:hover:not(:disabled) {
   background: var(--color-4);
   color: var(--color-5);
 }
 
-.btn-add:active {
+.btn-add:active:not(:disabled) {
   transform: scale(0.96);
+}
+
+.btn-add--disabled {
+  background: rgba(74, 78, 105, 0.2);
+  color: var(--ink-secondary);
+  cursor: not-allowed;
 }
 
 .qty-stepper {
@@ -450,12 +584,13 @@ const badgeToneClass = computed(() => {
     transform 0.1s ease;
 }
 
-.qty-stepper__btn:hover {
+.qty-stepper__btn:hover:not(:disabled) {
   background: var(--color-1);
 }
 
-.qty-stepper__btn:active {
-  transform: scale(0.92);
+.qty-stepper__btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .qty-stepper__value {
@@ -494,7 +629,6 @@ const badgeToneClass = computed(() => {
   transform: scale(0.95);
 }
 
-/* Tablet & Mobile Optimizations */
 @media (max-width: 768px) {
   .product-card__quickview {
     opacity: 0.94;
@@ -509,7 +643,7 @@ const badgeToneClass = computed(() => {
 @media (max-width: 580px) {
   .product-card__body {
     padding: 0.75rem 0.75rem 0.85rem;
-    gap: 0.38rem;
+    gap: 0.35rem;
   }
 
   .product-card__title {
@@ -518,16 +652,11 @@ const badgeToneClass = computed(() => {
   }
 
   .product-card__description {
-    display: none; /* Keep 2-column mobile cards sleek and aligned */
+    display: none;
   }
 
   .product-card__price {
     font-size: 1.05rem;
-  }
-
-  .product-card__in-cart {
-    font-size: 0.68rem;
-    padding: 0.1rem 0.4rem;
   }
 
   .product-card__actions {
@@ -556,7 +685,7 @@ const badgeToneClass = computed(() => {
   }
 
   .btn-whatsapp__label {
-    display: none; /* Icon-only on mobile 2-col to keep buttons neat */
+    display: none;
   }
 }
 </style>

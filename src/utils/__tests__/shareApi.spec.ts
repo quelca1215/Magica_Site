@@ -36,7 +36,7 @@ function createMockRes() {
 }
 
 describe('Vercel Open Graph share endpoint (api/share.js)', () => {
-  it('returns Open Graph product card HTML with absolute image URL for WhatsApp crawler', () => {
+  it('returns Open Graph product card HTML with absolute image URL for WhatsApp crawler', async () => {
     const req = {
       url: '/api/share?type=product&id=vela-peonia-rosa&qty=2',
       query: { type: 'product', id: 'vela-peonia-rosa', qty: '2' },
@@ -48,7 +48,7 @@ describe('Vercel Open Graph share endpoint (api/share.js)', () => {
     }
     const res = createMockRes()
 
-    shareHandler(req, res)
+    await shareHandler(req, res)
 
     expect(res.statusCode).toBe(200)
     expect(res.headers['content-type']).toContain('text/html')
@@ -61,7 +61,7 @@ describe('Vercel Open Graph share endpoint (api/share.js)', () => {
     expect(res.body).toContain('(2x')
   })
 
-  it('returns Open Graph order summary HTML for multi-item cart links', () => {
+  it('returns Open Graph order summary HTML for multi-item cart links', async () => {
     const req = {
       url: '/api/share?type=order&items=vela-peonia-rosa:2,collar-perla-aurora:1&cliente=Sofía',
       query: {
@@ -77,7 +77,7 @@ describe('Vercel Open Graph share endpoint (api/share.js)', () => {
     }
     const res = createMockRes()
 
-    shareHandler(req, res)
+    await shareHandler(req, res)
 
     expect(res.statusCode).toBe(200)
     expect(res.body).toContain('Pedido MÁGICA · 3 artículos')
@@ -88,7 +88,7 @@ describe('Vercel Open Graph share endpoint (api/share.js)', () => {
     )
   })
 
-  it('redirects human visitors to the SPA product or order modal', () => {
+  it('redirects human visitors to the SPA product or order modal', async () => {
     const req = {
       url: '/api/share?type=product&id=vela-peonia-rosa',
       query: { type: 'product', id: 'vela-peonia-rosa' },
@@ -100,7 +100,7 @@ describe('Vercel Open Graph share endpoint (api/share.js)', () => {
     }
     const res = createMockRes()
 
-    shareHandler(req, res)
+    await shareHandler(req, res)
 
     expect(res.statusCode).toBe(302)
     expect(res.headers['location']).toBe('/?producto=vela-peonia-rosa')

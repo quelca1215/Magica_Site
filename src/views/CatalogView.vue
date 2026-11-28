@@ -7,12 +7,25 @@ import ProductGrid from '@/components/ProductGrid.vue'
 import SharedOrderModal from '@/components/SharedOrderModal.vue'
 import { gsap, prefersReducedMotion } from '@/composables/useGsap'
 import { useIntro } from '@/composables/useIntro'
-import { CATEGORY_MAP, PRODUCT_CATEGORIES, PRODUCT_MAP, PRODUCTS } from '@/data/products'
-import type { CartItem, Product, ProductCategoryId, SortOption } from '@/types/catalog'
+import { resolveCategoryLabel } from '@/data/products'
+import { useCartStore } from '@/stores/cart'
+import { useCatalogStore } from '@/stores/catalog'
+import {
+  getEffectivePrice,
+  type CartItem,
+  type Product,
+  type ProductCategoryId,
+  type SortOption,
+} from '@/types/catalog'
 import { normalizeText, parseOrderItemsParam } from '@/utils/whatsapp'
+
+const catalog = useCatalogStore()
+const cart = useCartStore()
 
 const searchQuery = ref('')
 const selectedCategory = ref<'all' | ProductCategoryId>('all')
+const selectedSubcategory = ref<'all' | string>('all')
+const onlyOffers = ref(false)
 const sortBy = ref<SortOption>('featured')
 const selectedProduct = ref<Product | null>(null)
 const selectedProductQty = ref(1)
@@ -21,6 +34,10 @@ const sharedOrderCustomer = ref('')
 const catalogSectionRef = ref<HTMLElement | null>(null)
 const { isIntroRevealed, completeIntro } = useIntro()
 let ctx: gsap.Context | undefined
+
+watch(selectedCategory, () => {
+  selectedSubcategory.value = 'all'
+})
 
 function clearShareQueryParams() {
   if (typeof window === 'undefined' || typeof window.history?.replaceState !== 'function') return
@@ -56,28 +73,35 @@ function handleCloseSharedOrder() {
   clearShareQueryParams()
 }
 
-onMounted(() => {
+function applyDeepLinkFromUrl() {
   if (typeof window === 'undefined') return
   const params = new URLSearchParams(window.location.search)
 
   const productId = params.get('producto')?.trim()
-  if (productId && PRODUCT_MAP[productId]) {
+  if (productId && catalog.productMap[productId]) {
     const qtyParam = Number(params.get('qty'))
     selectedProductQty.value = Number.isFinite(qtyParam) && qtyParam > 0 ? Math.floor(qtyParam) : 1
-    selectedProduct.value = PRODUCT_MAP[productId]
+    selectedProduct.value = catalog.productMap[productId]
     completeIntro()
     return
   }
 
   const orderParam = params.get('pedido')?.trim()
   if (orderParam) {
-    const parsed = parseOrderItemsParam(orderParam, PRODUCTS)
+    const parsed = parseOrderItemsParam(orderParam, catalog.products)
     if (parsed.length > 0) {
       sharedOrderItems.value = parsed
       sharedOrderCustomer.value = params.get('cliente')?.trim() ?? ''
       completeIntro()
     }
   }
+}
+
+onMounted(async () => {
+  applyDeepLinkFromUrl()
+  await catalog.fetchPublicProducts()
+  cart.rehydrateFromCatalog(catalog.products)
+  applyDeepLinkFromUrl()
 })
 
 watch(isIntroRevealed, async (revealed) => {
@@ -115,42 +139,71 @@ onUnmounted(() => {
   ctx?.revert()
 })
 
-const categoryCounts = computed<Record<ProductCategoryId, number>>(() => {
-  const counts: Record<ProductCategoryId, number> = {
-    velas: 0,
-    accesorios: 0,
-    skincare: 0,
-    hogar: 0,
+const categoryCounts = computed<Record<string, number>>(() => {
+  const counts: Record<string, number> = {}
+  for (const cat of catalog.categories) {
+    counts[cat.id] = 0
   }
-  for (const product of PRODUCTS) {
-    counts[product.type] += 1
+  for (const product of catalog.products) {
+    const key = product.categoryId || product.type
+    counts[key] = (counts[key] ?? 0) + 1
   }
   return counts
 })
 
+const activeSubcategories = computed(() => {
+  if (selectedCategory.value === 'all') return []
+  return catalog.getSubcategoriesForCategory(selectedCategory.value)
+})
+
+const subcategoryCounts = computed<Record<string, number>>(() => {
+  const counts: Record<string, number> = {}
+  for (const sub of activeSubcategories.value) {
+    counts[sub.id] = 0
+  }
+  for (const product of catalog.products) {
+    if (product.subcategoryId) {
+      counts[product.subcategoryId] = (counts[product.subcategoryId] ?? 0) + 1
+    }
+  }
+  return counts
+})
+
+const offersCount = computed(
+  () => catalog.products.filter((product) => Boolean(product.isOnSale)).length,
+)
+
 const filteredProducts = computed<Product[]>(() => {
   const normalizedQuery = normalizeText(searchQuery.value)
 
-  const matching = PRODUCTS.filter((product) => {
+  const matching = catalog.products.filter((product) => {
+    const productCatId = product.categoryId || product.type
     const matchesCategory =
-      selectedCategory.value === 'all' || product.type === selectedCategory.value
-
+      selectedCategory.value === 'all' || productCatId === selectedCategory.value
     if (!matchesCategory) return false
+
+    const matchesSubcategory =
+      selectedSubcategory.value === 'all' || product.subcategoryId === selectedSubcategory.value
+    if (!matchesSubcategory) return false
+
+    if (onlyOffers.value && !product.isOnSale) return false
+
     if (!normalizedQuery) return true
 
-    const categoryLabel = CATEGORY_MAP[product.type].label
+    const categoryLabel = resolveCategoryLabel(product, catalog.categories)
+    const subcategoryLabel = product.subcategoryName ?? ''
     const searchable = normalizeText(
-      `${product.title} ${product.shortDescription} ${product.fullDescription} ${categoryLabel}`,
+      `${product.title} ${product.shortDescription} ${product.fullDescription} ${categoryLabel} ${subcategoryLabel}`,
     )
     return searchable.includes(normalizedQuery)
   })
 
   if (sortBy.value === 'price-asc') {
-    return [...matching].sort((a, b) => a.price - b.price)
+    return [...matching].sort((a, b) => getEffectivePrice(a) - getEffectivePrice(b))
   }
 
   if (sortBy.value === 'price-desc') {
-    return [...matching].sort((a, b) => b.price - a.price)
+    return [...matching].sort((a, b) => getEffectivePrice(b) - getEffectivePrice(a))
   }
 
   return [...matching].sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)))
@@ -160,19 +213,26 @@ const hasActiveFilters = computed(
   () =>
     searchQuery.value.trim() !== '' ||
     selectedCategory.value !== 'all' ||
+    selectedSubcategory.value !== 'all' ||
+    onlyOffers.value ||
     sortBy.value !== 'featured',
 )
 
 function resetFilters() {
   searchQuery.value = ''
   selectedCategory.value = 'all'
+  selectedSubcategory.value = 'all'
+  onlyOffers.value = false
   sortBy.value = 'featured'
 }
 </script>
 
 <template>
   <div class="catalog-page">
-    <HeroSection :total-products="PRODUCTS.length" :total-categories="PRODUCT_CATEGORIES.length" />
+    <HeroSection
+      :total-products="catalog.products.length"
+      :total-categories="catalog.categories.length"
+    />
 
     <section
       id="catalogo"
@@ -183,7 +243,7 @@ function resetFilters() {
       <div class="container catalog-section__inner">
         <div class="catalog-heading">
           <div>
-            <span class="catalog-heading__eyebrow">Colección Artesanal</span>
+            <span class="catalog-heading__eyebrow">Colección</span>
             <h2 class="catalog-heading__title">Explora por categoría</h2>
           </div>
           <p class="catalog-heading__hint">
@@ -194,10 +254,15 @@ function resetFilters() {
         <CatalogFilters
           v-model:search-query="searchQuery"
           v-model:selected-category="selectedCategory"
+          v-model:selected-subcategory="selectedSubcategory"
+          v-model:only-offers="onlyOffers"
           v-model:sort-by="sortBy"
-          :categories="PRODUCT_CATEGORIES"
+          :categories="catalog.categories"
+          :subcategories="activeSubcategories"
           :category-counts="categoryCounts"
-          :total-products="PRODUCTS.length"
+          :subcategory-counts="subcategoryCounts"
+          :offers-count="offersCount"
+          :total-products="catalog.products.length"
           :filtered-count="filteredProducts.length"
           @reset="resetFilters"
         />

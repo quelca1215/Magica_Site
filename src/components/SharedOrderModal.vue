@@ -2,9 +2,10 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { gsap, prefersReducedMotion } from '@/composables/useGsap'
 import { storeConfig } from '@/config/store'
-import { CATEGORY_MAP } from '@/data/products'
+import { resolveCategoryLabel } from '@/data/products'
 import { useCartStore } from '@/stores/cart'
-import type { CartItem } from '@/types/catalog'
+import { useCatalogStore } from '@/stores/catalog'
+import { getEffectivePrice, type CartItem } from '@/types/catalog'
 import { downloadBlob, generateOrderCardBlob } from '@/utils/orderCardCanvas'
 import { formatPrice } from '@/utils/whatsapp'
 
@@ -22,6 +23,7 @@ const emit = defineEmits<{
 }>()
 
 const cart = useCartStore()
+const catalog = useCatalogStore()
 const panelRef = ref<HTMLElement | null>(null)
 const trackRef = ref<HTMLElement | null>(null)
 const activeSlide = ref(0)
@@ -32,7 +34,7 @@ let modalCtx: gsap.Context | undefined
 const isOpen = computed(() => props.items.length > 0)
 const totalItems = computed(() => props.items.reduce((sum, item) => sum + item.quantity, 0))
 const totalAmount = computed(() =>
-  props.items.reduce((sum, item) => sum + item.product.price * item.quantity, 0),
+  props.items.reduce((sum, item) => sum + getEffectivePrice(item.product) * item.quantity, 0),
 )
 
 function scrollToSlide(index: number) {
@@ -222,17 +224,20 @@ onUnmounted(() => {
 
                   <div class="order-card__body">
                     <span class="order-card__cat">
-                      {{ CATEGORY_MAP[item.product.type].label }}
+                      {{ resolveCategoryLabel(item.product, catalog.categories) }}
+                      <template v-if="item.product.subcategoryName">
+                        · {{ item.product.subcategoryName }}
+                      </template>
                     </span>
                     <h3 class="order-card__title">{{ item.product.title }}</h3>
                     <p class="order-card__desc">{{ item.product.shortDescription }}</p>
 
                     <div class="order-card__price-row">
                       <span class="order-card__unit tabular-nums">
-                        {{ formatPrice(item.product.price) }} c/u
+                        {{ formatPrice(getEffectivePrice(item.product)) }} c/u
                       </span>
                       <strong class="order-card__subtotal tabular-nums">
-                        {{ formatPrice(item.product.price * item.quantity) }}
+                        {{ formatPrice(getEffectivePrice(item.product) * item.quantity) }}
                       </strong>
                     </div>
                   </div>
@@ -279,15 +284,17 @@ onUnmounted(() => {
             <li v-for="item in items" :key="item.product.id" class="shared-item">
               <img :src="item.product.image" :alt="item.product.title" class="shared-item__img" />
               <div class="shared-item__body">
-                <span class="shared-item__cat">{{ CATEGORY_MAP[item.product.type].label }}</span>
+                <span class="shared-item__cat">
+                  {{ resolveCategoryLabel(item.product, catalog.categories) }}
+                </span>
                 <h3 class="shared-item__title">{{ item.product.title }}</h3>
                 <div class="shared-item__meta">
                   <span class="shared-item__qty tabular-nums">×{{ item.quantity }}</span>
                   <span class="shared-item__unit tabular-nums">
-                    {{ formatPrice(item.product.price) }} c/u
+                    {{ formatPrice(getEffectivePrice(item.product)) }} c/u
                   </span>
                   <strong class="shared-item__subtotal tabular-nums">
-                    {{ formatPrice(item.product.price * item.quantity) }}
+                    {{ formatPrice(getEffectivePrice(item.product) * item.quantity) }}
                   </strong>
                 </div>
               </div>
