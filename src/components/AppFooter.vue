@@ -95,4 +95,16 @@ onUnmounted(() => {
   font-size: 0.82rem;
   color: var(--ink-muted);
 }
+
+@media (max-width: 640px) {
+  .app-footer {
+    padding: 2rem 0 calc(5.25rem + env(safe-area-inset-bottom));
+  }
+
+  .app-footer__inner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1rem;
+  }
+}
 </style>

@@ -1,6 +1,8 @@
 import { storeConfig } from '@/config/store'
 import type { CartItem, Product } from '@/types/catalog'
 
+const LOCALHOST_PATTERN = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(\/|$)/i
+
 export function normalizeText(value: string): string {
   return value
     .normalize('NFD')
@@ -26,6 +28,36 @@ export function sanitizePhone(phone: string): string {
   return phone.replace(/\D/g, '')
 }
 
+export function resolveStoreWhatsAppPhone(
+  phone: string = storeConfig.whatsappPhone,
+  countryCode: string = storeConfig.whatsappCountryCode,
+): string {
+  const digits = sanitizePhone(phone)
+  const code = sanitizePhone(countryCode)
+  if (!digits) return ''
+  if (code && !digits.startsWith(code) && digits.length <= 9) {
+    return `${code}${digits}`
+  }
+  return digits
+}
+
+export function resolvePublicSiteUrl(overrideBaseUrl?: string): string | null {
+  const candidate = (
+    overrideBaseUrl ??
+    storeConfig.siteUrl ??
+    (typeof window !== 'undefined' && window.location ? window.location.origin : '')
+  ).trim()
+
+  if (!candidate || !/^https?:\/\//i.test(candidate)) {
+    return null
+  }
+  if (LOCALHOST_PATTERN.test(candidate)) {
+    return null
+  }
+
+  return candidate.replace(/\/+$/, '')
+}
+
 export function resolveProductImageUrl(imagePath: string, baseUrl?: string): string | null {
   const trimmed = imagePath.trim()
   if (!trimmed) return null
@@ -46,40 +78,135 @@ export function resolveProductImageUrl(imagePath: string, baseUrl?: string): str
   return `${normalizedOrigin}${normalizedPath}`
 }
 
+export function encodeOrderItemsParam(items: CartItem[]): string {
+  return items
+    .filter((item) => item.quantity > 0)
+    .map((item) => `${item.product.id}:${Math.max(1, Math.floor(item.quantity))}`)
+    .join(',')
+}
+
+export function parseOrderItemsParam(raw: string, products: Product[]): CartItem[] {
+  const trimmed = raw.trim()
+  if (!trimmed) return []
+
+  const productMap = new Map(products.map((product) => [product.id, product]))
+  const parsed: CartItem[] = []
+
+  for (const segment of trimmed.split(',')) {
+    const [rawId, rawQty] = segment.split(':')
+    const id = (rawId ?? '').trim()
+    const product = productMap.get(id)
+    if (!product) continue
+    const qty = Math.max(1, Math.min(99, Math.floor(Number(rawQty) || 1)))
+    parsed.push({ product, quantity: qty })
+  }
+
+  return parsed
+}
+
+export function buildProductShareUrl(
+  productId: string,
+  quantity: number = 1,
+  baseUrl?: string,
+): string | null {
+  const origin = resolvePublicSiteUrl(baseUrl)
+  if (!origin) return null
+  const safeQty = Math.max(1, Math.floor(quantity))
+  const suffix = safeQty > 1 ? `?qty=${safeQty}` : ''
+  return `${origin}/p/${encodeURIComponent(productId)}${suffix}`
+}
+
+export function buildOrderShareUrl(
+  items: CartItem[],
+  options?: { customerName?: string },
+  baseUrl?: string,
+): string | null {
+  if (items.length === 0) return null
+
+  if (items.length === 1 && items[0]) {
+    return buildProductShareUrl(items[0].product.id, items[0].quantity, baseUrl)
+  }
+
+  const origin = resolvePublicSiteUrl(baseUrl)
+  if (!origin) return null
+
+  const encodedItems = encodeOrderItemsParam(items)
+  if (!encodedItems) return null
+
+  const params = new URLSearchParams({ items: encodedItems })
+  const trimmedName = options?.customerName?.trim()
+  if (trimmedName) {
+    params.set('cliente', trimmedName)
+  }
+
+  return `${origin}/pedido?${params.toString()}`
+}
+
+export function buildWhatsAppBusinessCatalogUrl(
+  phone: string = resolveStoreWhatsAppPhone(),
+  customCatalogUrl: string = storeConfig.whatsappBusinessCatalogUrl,
+): string {
+  const custom = customCatalogUrl.trim()
+  if (/^https?:\/\//i.test(custom)) {
+    return custom
+  }
+  const digits = sanitizePhone(phone)
+  return `https://wa.me/c/${digits}`
+}
+
+export function buildWhatsAppBusinessProductUrl(
+  product: Product,
+  phone: string = resolveStoreWhatsAppPhone(),
+): string | null {
+  const raw = product.whatsappCatalogUrl?.trim()
+  if (!raw) return null
+  if (/^https?:\/\//i.test(raw)) {
+    return raw
+  }
+  const itemId = raw.replace(/\D/g, '')
+  const digits = sanitizePhone(phone)
+  if (!itemId || !digits) return null
+  return `https://wa.me/p/${itemId}/${digits}`
+}
+
 export function buildSingleProductMessage(
   product: Product,
   quantity: number = 1,
   customerName?: string,
+  baseUrl?: string,
 ): string {
   const safeQty = Math.max(1, Math.floor(quantity))
   const total = product.price * safeQty
+  const shareUrl = buildProductShareUrl(product.id, safeQty, baseUrl)
 
-  const lines: string[] = [
+  const lines: string[] = []
+
+  if (shareUrl) {
+    lines.push(shareUrl, '')
+  }
+
+  lines.push(
     `*${storeConfig.brandName} · Pedido*`,
     '────────────────────',
     `• *${safeQty}x ${product.title}*`,
     `  ${formatPrice(product.price)} c/u — Subtotal: *${formatPrice(total)}*`,
     '────────────────────',
     `*Total estimado:* *${formatPrice(total)}*`,
-  ]
+  )
 
   const trimmedName = customerName?.trim()
   if (trimmedName) {
     lines.push(`*Nombre:* ${trimmedName}`)
   }
 
-  lines.push(
-    '',
-    '_Te envío la tarjeta visual con la foto de mi pedido._',
-    '¿Me confirmas disponibilidad y métodos de pago? ¡Gracias!',
-  )
+  lines.push('', '¿Me confirmas disponibilidad y métodos de pago? ¡Gracias!')
   return lines.join('\n')
 }
 
 export function buildCartOrderMessage(
   items: CartItem[],
   total: number,
-  options?: { customerName?: string; note?: string },
+  options?: { customerName?: string; note?: string; baseUrl?: string },
 ): string {
   if (items.length === 0) {
     return `Hola *${storeConfig.brandName}*, me gustaría consultar sobre los productos de tu catálogo.`
@@ -92,6 +219,7 @@ export function buildCartOrderMessage(
         onlyItem.product,
         onlyItem.quantity,
         options?.customerName,
+        options?.baseUrl,
       )
       const trimmedNote = options?.note?.trim()
       if (!trimmedNote) {
@@ -101,10 +229,14 @@ export function buildCartOrderMessage(
     }
   }
 
-  const lines: string[] = [
-    `*${storeConfig.brandName} · Resumen de Pedido*`,
-    '────────────────────',
-  ]
+  const orderShareUrl = buildOrderShareUrl(items, options, options?.baseUrl)
+  const lines: string[] = []
+
+  if (orderShareUrl) {
+    lines.push(orderShareUrl, '')
+  }
+
+  lines.push(`*${storeConfig.brandName} · Resumen de Pedido*`, '────────────────────')
 
   for (const item of items) {
     const lineTotal = item.product.price * item.quantity
@@ -126,11 +258,7 @@ export function buildCartOrderMessage(
     lines.push(`*Nota de entrega:* ${trimmedNote}`)
   }
 
-  lines.push(
-    '',
-    '_Te envío la tarjeta visual con las fotos de mis artículos._',
-    '¿Me confirmas disponibilidad para coordinar la compra? ¡Gracias!',
-  )
+  lines.push('', '¿Me confirmas disponibilidad para coordinar la compra? ¡Gracias!')
   return lines.join('\n')
 }
 

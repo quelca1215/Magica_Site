@@ -5,7 +5,10 @@ import { gsap, prefersReducedMotion } from '@/composables/useGsap'
 import { useIntro } from '@/composables/useIntro'
 import { storeConfig } from '@/config/store'
 import { useCartStore } from '@/stores/cart'
-import { buildCartOrderMessage, buildWhatsAppUrl, formatPrice } from '@/utils/whatsapp'
+import {
+  buildWhatsAppBusinessCatalogUrl,
+  formatPrice,
+} from '@/utils/whatsapp'
 
 const cart = useCartStore()
 const headerBarRef = ref<HTMLElement | null>(null)
@@ -15,13 +18,11 @@ const { isIntroRevealed } = useIntro()
 
 let headerCtx: gsap.Context | undefined
 
-const generalWhatsAppUrl = computed(() =>
-  buildWhatsAppUrl(storeConfig.whatsappPhone, buildCartOrderMessage([], 0)),
-)
+const generalWhatsAppUrl = computed(() => buildWhatsAppBusinessCatalogUrl())
 
 function handleScroll() {
   if (typeof window === 'undefined') return
-  isScrolled.value = window.scrollY > 24
+  isScrolled.value = window.scrollY > 20
 }
 
 function focusSearch() {
@@ -103,7 +104,10 @@ watch(
 </script>
 
 <template>
-  <header class="app-header" :class="{ 'is-scrolled': isScrolled, 'is-intro-hidden': !isIntroRevealed }">
+  <header
+    class="app-header"
+    :class="{ 'is-scrolled': isScrolled, 'is-intro-hidden': !isIntroRevealed }"
+  >
     <div ref="headerBarRef" class="app-header__bar">
       <a href="#top" class="brand-link">
         <BrandLogo size="sm" />
@@ -144,8 +148,8 @@ watch(
           target="_blank"
           rel="noopener noreferrer"
           class="header-icon-btn"
-          title="Escribir por WhatsApp"
-          aria-label="Escribir por WhatsApp"
+          title="Ver catálogo en WhatsApp Business"
+          aria-label="Ver catálogo en WhatsApp Business"
         >
           <svg
             width="17"
@@ -207,7 +211,7 @@ watch(
   right: 0;
   z-index: 40;
   pointer-events: none;
-  padding: 0.85rem clamp(0.75rem, 3vw, 1.5rem) 0;
+  padding: 0.75rem clamp(0.75rem, 3vw, 1.5rem) 0;
 }
 
 .app-header__bar {
@@ -215,15 +219,15 @@ watch(
   margin-inline: auto;
   width: 100%;
   max-width: var(--container-max);
-  min-height: 62px;
-  padding: 0.45rem 0.5rem;
+  min-height: 58px;
+  padding: 0.45rem 0.65rem;
   border-radius: var(--radius-pill);
   border: 1px solid transparent;
   background: transparent;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 0.75rem;
   transition:
     max-width 0.35s cubic-bezier(0.22, 1, 0.36, 1),
     padding 0.35s ease,
@@ -234,8 +238,8 @@ watch(
 
 .app-header.is-scrolled .app-header__bar {
   max-width: 960px;
-  padding: 0.45rem 0.65rem 0.45rem 0.85rem;
-  background: rgba(255, 255, 255, 0.68);
+  padding: 0.42rem 0.65rem 0.42rem 0.85rem;
+  background: rgba(255, 255, 255, 0.72);
   backdrop-filter: blur(18px) saturate(160%);
   -webkit-backdrop-filter: blur(18px) saturate(160%);
   border-color: rgba(255, 214, 224, 0.9);
@@ -247,14 +251,15 @@ watch(
 .brand-link {
   display: inline-flex;
   align-items: center;
-  gap: 0.7rem;
+  gap: 0.65rem;
 }
 
 .brand-link__name {
   font-weight: 700;
-  font-size: 0.98rem;
-  letter-spacing: 0.16em;
+  font-size: 0.96rem;
+  letter-spacing: 0.15em;
   color: var(--color-5);
+  white-space: nowrap;
 }
 
 .header-nav {
@@ -267,7 +272,7 @@ watch(
   font-size: 0.88rem;
   font-weight: 600;
   color: var(--ink-secondary);
-  padding: 0.44rem 0.88rem;
+  padding: 0.42rem 0.82rem;
   border-radius: var(--radius-pill);
   transition:
     color 0.2s ease,
@@ -282,31 +287,35 @@ watch(
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 0.55rem;
+  gap: 0.5rem;
 }
 
 .header-icon-btn {
-  width: 40px;
-  height: 40px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   color: var(--color-5);
-  background: rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.65);
   border: 1px solid rgba(74, 78, 105, 0.14);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   transition:
     background-color 0.2s ease,
     border-color 0.2s ease,
-    transform 0.18s ease;
+    transform 0.15s ease;
 }
 
 .header-icon-btn:hover {
   background: var(--color-3);
   border-color: var(--color-3);
   transform: translateY(-1px);
+}
+
+.header-icon-btn:active {
+  transform: scale(0.95);
 }
 
 .header-icon-btn--search {
@@ -316,47 +325,51 @@ watch(
 .cart-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 0.48rem;
-  height: 40px;
-  padding: 0 0.48rem 0 0.88rem;
+  gap: 0.45rem;
+  height: 38px;
+  padding: 0 0.45rem 0 0.8rem;
   border-radius: var(--radius-pill);
   background: var(--color-5);
   color: var(--color-1);
-  font-size: 0.86rem;
+  font-size: 0.85rem;
   font-weight: 600;
   transition:
     background-color 0.2s ease,
-    transform 0.18s ease,
+    transform 0.15s ease,
     box-shadow 0.2s ease;
-  box-shadow: 0 8px 20px -6px rgba(74, 78, 105, 0.3);
+  box-shadow: 0 8px 18px -6px rgba(74, 78, 105, 0.28);
 }
 
 .cart-trigger:hover {
   transform: translateY(-1px);
-  box-shadow: 0 10px 24px -6px rgba(195, 177, 225, 0.55);
+  box-shadow: 0 10px 22px -6px rgba(195, 177, 225, 0.5);
+}
+
+.cart-trigger:active {
+  transform: scale(0.96);
 }
 
 .cart-trigger__subtotal {
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   color: var(--color-3);
   font-weight: 600;
 }
 
 .cart-trigger__badge {
-  min-width: 26px;
-  height: 26px;
-  padding: 0 0.4rem;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 0.38rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-pill);
   background: var(--color-3);
   color: var(--color-5);
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 700;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 760px) {
   .header-nav {
     display: none;
   }
@@ -367,8 +380,25 @@ watch(
 }
 
 @media (max-width: 520px) {
+  .app-header__bar {
+    padding: 0.35rem 0.5rem;
+  }
+
+  .brand-link__name {
+    font-size: 0.88rem;
+    letter-spacing: 0.11em;
+  }
+
+  .cart-trigger__label {
+    display: none; /* Icon and badge on extra compact phone header */
+  }
+
   .cart-trigger__subtotal {
     display: none;
+  }
+
+  .cart-trigger {
+    padding: 0 0.4rem 0 0.65rem;
   }
 }
 </style>

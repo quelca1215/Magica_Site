@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { storeConfig } from '@/config/store'
 import { CATEGORY_MAP } from '@/data/products'
 import { useCartStore } from '@/stores/cart'
 import type { Product } from '@/types/catalog'
-import { buildSingleProductMessage, buildWhatsAppUrl, formatPrice } from '@/utils/whatsapp'
+import {
+  buildSingleProductMessage,
+  buildWhatsAppBusinessProductUrl,
+  buildWhatsAppUrl,
+  formatPrice,
+  resolveStoreWhatsAppPhone,
+} from '@/utils/whatsapp'
 
 interface Props {
   product: Product
@@ -24,12 +29,16 @@ const cart = useCartStore()
 const category = computed(() => CATEGORY_MAP[props.product.type])
 const quantityInCart = computed(() => cart.getQuantity(props.product.id))
 
-const singleWhatsAppUrl = computed(() =>
-  buildWhatsAppUrl(
-    storeConfig.whatsappPhone,
+const singleWhatsAppUrl = computed(() => {
+  const waBusinessProductUrl = buildWhatsAppBusinessProductUrl(props.product)
+  if (waBusinessProductUrl) {
+    return waBusinessProductUrl
+  }
+  return buildWhatsAppUrl(
+    resolveStoreWhatsAppPhone(),
     buildSingleProductMessage(props.product, Math.max(1, quantityInCart.value)),
-  ),
-)
+  )
+})
 
 const badgeToneClass = computed(() => {
   if (props.product.badge === 'Nuevo') return 'badge--secondary'
@@ -59,8 +68,28 @@ const badgeToneClass = computed(() => {
         {{ product.badge }}
       </span>
 
-      <button type="button" class="product-card__quickview" @click="emit('openDetail', product)">
-        Ver más
+      <button
+        type="button"
+        class="product-card__quickview"
+        :aria-label="`Vista rápida de ${product.title}`"
+        @click="emit('openDetail', product)"
+      >
+        <svg
+          class="quickview-icon"
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+        <span>Ver más</span>
       </button>
     </div>
 
@@ -81,7 +110,10 @@ const badgeToneClass = computed(() => {
 
       <div class="product-card__price-row">
         <span class="product-card__price tabular-nums">{{ formatPrice(product.price) }}</span>
-        <span v-if="quantityInCart > 0" class="product-card__in-cart">En tu carrito</span>
+        <span v-if="quantityInCart > 0" class="product-card__in-cart">
+          <span class="in-cart-dot" aria-hidden="true"></span>
+          <span>{{ quantityInCart }} en carrito</span>
+        </span>
       </div>
 
       <div class="product-card__actions">
@@ -92,8 +124,8 @@ const badgeToneClass = computed(() => {
           @click="cart.addItem(product, 1)"
         >
           <svg
-            width="16"
-            height="16"
+            width="15"
+            height="15"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
@@ -107,7 +139,7 @@ const badgeToneClass = computed(() => {
             <path d="M12 11v6" />
             <path d="M9 14h6" />
           </svg>
-          <span>Agregar</span>
+          <span class="btn-add__label">Agregar</span>
         </button>
 
         <div v-else class="qty-stepper" role="group" :aria-label="`Cantidad de ${product.title}`">
@@ -139,8 +171,8 @@ const badgeToneClass = computed(() => {
           :aria-label="`Pedir ${product.title} por WhatsApp`"
         >
           <svg
-            width="16"
-            height="16"
+            width="15"
+            height="15"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
@@ -153,7 +185,7 @@ const badgeToneClass = computed(() => {
               d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"
             />
           </svg>
-          <span>Pedir</span>
+          <span class="btn-whatsapp__label">Pedir</span>
         </a>
       </div>
     </div>
@@ -173,6 +205,7 @@ const badgeToneClass = computed(() => {
     transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 0.28s ease,
     border-color 0.28s ease;
+  position: relative;
 }
 
 .product-card:hover {
@@ -181,9 +214,13 @@ const badgeToneClass = computed(() => {
   box-shadow: var(--shadow-card-hover);
 }
 
+.product-card:active {
+  transform: scale(0.99);
+}
+
 .product-card__media {
   position: relative;
-  aspect-ratio: 3 / 4;
+  aspect-ratio: 1 / 1;
   background: var(--bg-image);
   overflow: hidden;
 }
@@ -207,14 +244,15 @@ const badgeToneClass = computed(() => {
 
 .product-card__badge {
   position: absolute;
-  top: 0.8rem;
-  left: 0.8rem;
-  padding: 0.28rem 0.68rem;
+  top: 0.75rem;
+  left: 0.75rem;
+  padding: 0.24rem 0.65rem;
   border-radius: var(--radius-pill);
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.02em;
   pointer-events: none;
+  box-shadow: 0 4px 10px rgba(74, 78, 105, 0.12);
 }
 
 .badge--accent {
@@ -229,22 +267,28 @@ const badgeToneClass = computed(() => {
 
 .product-card__quickview {
   position: absolute;
-  right: 0.8rem;
-  bottom: 0.8rem;
-  padding: 0.36rem 0.78rem;
+  right: 0.65rem;
+  bottom: 0.65rem;
+  padding: 0.34rem 0.72rem;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   color: var(--ink-primary);
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   font-weight: 600;
   border: 1px solid var(--border-subtle);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
   opacity: 0;
   transform: translateY(6px);
   transition:
     opacity 0.2s ease,
     transform 0.2s ease,
-    background-color 0.2s ease;
+    background-color 0.2s ease,
+    color 0.2s ease;
+  box-shadow: 0 4px 12px rgba(74, 78, 105, 0.1);
 }
 
 .product-card:hover .product-card__quickview,
@@ -262,8 +306,8 @@ const badgeToneClass = computed(() => {
   flex: 1;
   display: flex;
   flex-direction: column;
-  padding: 1.1rem 1.15rem 1.2rem;
-  gap: 0.55rem;
+  padding: 1rem 1.05rem 1.15rem;
+  gap: 0.48rem;
 }
 
 .product-card__meta {
@@ -275,9 +319,9 @@ const badgeToneClass = computed(() => {
 .type-chip {
   display: inline-flex;
   align-items: center;
-  padding: 0.2rem 0.62rem;
+  padding: 0.18rem 0.58rem;
   border-radius: var(--radius-pill);
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -286,7 +330,7 @@ const badgeToneClass = computed(() => {
 }
 
 .product-card__title {
-  font-size: 1.04rem;
+  font-size: 1rem;
   font-weight: 700;
   line-height: 1.28;
   color: var(--ink-primary);
@@ -295,17 +339,21 @@ const badgeToneClass = computed(() => {
 .product-card__title-btn {
   text-align: left;
   transition: color 0.18s ease;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .product-card__title-btn:hover {
   text-decoration: underline;
   text-decoration-color: var(--color-4);
-  text-underline-offset: 4px;
+  text-underline-offset: 3px;
 }
 
 .product-card__description {
-  font-size: 0.87rem;
-  line-height: 1.48;
+  font-size: 0.85rem;
+  line-height: 1.45;
   color: var(--ink-secondary);
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -315,47 +363,58 @@ const badgeToneClass = computed(() => {
 
 .product-card__price-row {
   margin-top: auto;
-  padding-top: 0.35rem;
+  padding-top: 0.3rem;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 0.4rem;
 }
 
 .product-card__price {
-  font-size: 1.2rem;
+  font-size: 1.15rem;
   font-weight: 700;
   color: var(--ink-primary);
 }
 
 .product-card__in-cart {
-  font-size: 0.74rem;
-  font-weight: 600;
+  font-size: 0.72rem;
+  font-weight: 700;
   background: var(--color-3);
   color: var(--color-5);
   padding: 0.14rem 0.5rem;
   border-radius: var(--radius-pill);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  white-space: nowrap;
+}
+
+.in-cart-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-5);
 }
 
 .product-card__actions {
-  margin-top: 0.35rem;
+  margin-top: 0.3rem;
   display: flex;
   align-items: center;
-  gap: 0.55rem;
+  gap: 0.45rem;
 }
 
 .btn-add {
   flex: 1;
-  height: 40px;
+  min-height: 38px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.45rem;
-  padding: 0 0.9rem;
+  gap: 0.4rem;
+  padding: 0 0.8rem;
   border-radius: var(--radius-pill);
   background: var(--color-5);
   color: var(--color-1);
-  font-size: 0.86rem;
+  font-size: 0.84rem;
   font-weight: 600;
   transition:
     background-color 0.2s ease,
@@ -364,71 +423,148 @@ const badgeToneClass = computed(() => {
 }
 
 .btn-add:hover {
-  background: var(--color-3);
+  background: var(--color-4);
   color: var(--color-5);
 }
 
 .btn-add:active {
-  transform: scale(0.98);
+  transform: scale(0.96);
 }
 
 .qty-stepper {
   flex: 1;
-  height: 40px;
+  min-height: 38px;
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 0.3rem;
+  padding: 0 0.25rem;
   border-radius: var(--radius-pill);
   background: var(--color-3);
   border: 1px solid rgba(74, 78, 105, 0.14);
 }
 
 .qty-stepper__btn {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 1rem;
+  font-size: 1.05rem;
   font-weight: 700;
   color: var(--color-5);
-  transition: background-color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    transform 0.1s ease;
 }
 
 .qty-stepper__btn:hover {
   background: var(--color-1);
 }
 
+.qty-stepper__btn:active {
+  transform: scale(0.92);
+}
+
 .qty-stepper__value {
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   font-weight: 700;
   color: var(--ink-primary);
 }
 
 .btn-whatsapp {
-  height: 40px;
+  min-height: 38px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.38rem;
-  padding: 0 0.85rem;
+  gap: 0.35rem;
+  padding: 0 0.8rem;
   border-radius: var(--radius-pill);
   background: var(--color-1);
   color: var(--color-5);
   border: 1px solid var(--color-4);
-  font-size: 0.83rem;
+  font-size: 0.82rem;
   font-weight: 700;
   transition:
     background-color 0.2s ease,
     color 0.2s ease,
-    border-color 0.2s ease;
+    border-color 0.2s ease,
+    transform 0.15s ease;
 }
 
 .btn-whatsapp:hover {
   background: var(--color-4);
   border-color: var(--color-4);
   color: var(--color-5);
+}
+
+.btn-whatsapp:active {
+  transform: scale(0.95);
+}
+
+/* Tablet & Mobile Optimizations */
+@media (max-width: 768px) {
+  .product-card__quickview {
+    opacity: 0.94;
+    transform: translateY(0);
+    padding: 0.24rem 0.55rem;
+    font-size: 0.7rem;
+    bottom: 0.5rem;
+    right: 0.5rem;
+  }
+}
+
+@media (max-width: 580px) {
+  .product-card__body {
+    padding: 0.75rem 0.75rem 0.85rem;
+    gap: 0.38rem;
+  }
+
+  .product-card__title {
+    font-size: 0.92rem;
+    line-height: 1.25;
+  }
+
+  .product-card__description {
+    display: none; /* Keep 2-column mobile cards sleek and aligned */
+  }
+
+  .product-card__price {
+    font-size: 1.05rem;
+  }
+
+  .product-card__in-cart {
+    font-size: 0.68rem;
+    padding: 0.1rem 0.4rem;
+  }
+
+  .product-card__actions {
+    gap: 0.35rem;
+  }
+
+  .btn-add {
+    min-height: 36px;
+    padding: 0 0.55rem;
+    font-size: 0.78rem;
+    gap: 0.25rem;
+  }
+
+  .qty-stepper {
+    min-height: 36px;
+  }
+
+  .qty-stepper__btn {
+    width: 28px;
+    height: 28px;
+  }
+
+  .btn-whatsapp {
+    min-height: 36px;
+    padding: 0 0.55rem;
+  }
+
+  .btn-whatsapp__label {
+    display: none; /* Icon-only on mobile 2-col to keep buttons neat */
+  }
 }
 </style>

@@ -2,11 +2,18 @@ import { describe, expect, it } from 'vitest'
 import { PRODUCTS } from '@/data/products'
 import {
   buildCartOrderMessage,
+  buildOrderShareUrl,
+  buildProductShareUrl,
   buildSingleProductMessage,
+  buildWhatsAppBusinessCatalogUrl,
+  buildWhatsAppBusinessProductUrl,
   buildWhatsAppUrl,
+  encodeOrderItemsParam,
   formatPrice,
   normalizeText,
+  parseOrderItemsParam,
   resolveProductImageUrl,
+  resolveStoreWhatsAppPhone,
   sanitizePhone,
 } from '@/utils/whatsapp'
 
@@ -20,21 +27,28 @@ describe('whatsapp & catalog utils', () => {
     expect(sanitizePhone('+57 300-123 4567')).toBe('573001234567')
   })
 
+  it('prepends country code for local numbers without duplicating existing prefixes', () => {
+    expect(resolveStoreWhatsAppPhone('75224335', '591')).toBe('59175224335')
+    expect(resolveStoreWhatsAppPhone('59175224335', '591')).toBe('59175224335')
+    expect(resolveStoreWhatsAppPhone('+57 300 111 2233', '591')).toBe('573001112233')
+  })
+
   it('formats prices cleanly without trailing .00 on whole numbers', () => {
     const formatted = formatPrice(24, 'es-US', 'USD')
     expect(formatted).toContain('24')
   })
 
-  it('builds a single product WhatsApp message', () => {
+  it('builds a single product WhatsApp message with Open Graph URL on public domains', () => {
     const product = PRODUCTS[0]!
-    const message = buildSingleProductMessage(product, 2, 'Sofía')
+    const message = buildSingleProductMessage(product, 2, 'Sofía', 'https://magica-site.vercel.app')
 
+    expect(message).toContain(`https://magica-site.vercel.app/p/${product.id}?qty=2`)
     expect(message).toContain(`2x ${product.title}`)
     expect(message).toContain('*Nombre:* Sofía')
     expect(message).toContain('*Total estimado:*')
   })
 
-  it('builds a bundled cart WhatsApp message for multiple items with notes', () => {
+  it('builds a bundled cart WhatsApp message for multiple items with notes and order preview URL', () => {
     const first = PRODUCTS[0]!
     const second = PRODUCTS[2]!
     const message = buildCartOrderMessage(
@@ -43,9 +57,10 @@ describe('whatsapp & catalog utils', () => {
         { product: second, quantity: 2 },
       ],
       first.price + second.price * 2,
-      { customerName: 'Camila', note: 'Para regalo' },
+      { customerName: 'Camila', note: 'Para regalo', baseUrl: 'https://magica-site.vercel.app' },
     )
 
+    expect(message).toContain('https://magica-site.vercel.app/pedido?items=')
     expect(message).toContain(first.title)
     expect(message).toContain(`2x ${second.title}`)
     expect(message).toContain('*Nombre:* Camila')
@@ -55,6 +70,52 @@ describe('whatsapp & catalog utils', () => {
   it('builds a valid wa.me URL with encoded text', () => {
     const url = buildWhatsAppUrl('+57 300 111 2233', 'Hola Mágica')
     expect(url).toBe('https://wa.me/573001112233?text=Hola%20M%C3%A1gica')
+  })
+
+  it('builds WhatsApp Business catalog and product links', () => {
+    expect(buildWhatsAppBusinessCatalogUrl('59175224335', '')).toBe('https://wa.me/c/59175224335')
+    expect(
+      buildWhatsAppBusinessCatalogUrl('59175224335', 'https://wa.me/c/59170000000'),
+    ).toBe('https://wa.me/c/59170000000')
+
+    const baseProduct = PRODUCTS[0]!
+    expect(
+      buildWhatsAppBusinessProductUrl(
+        { ...baseProduct, whatsappCatalogUrl: '8429104829104' },
+        '59175224335',
+      ),
+    ).toBe('https://wa.me/p/8429104829104/59175224335')
+
+    expect(
+      buildWhatsAppBusinessProductUrl(
+        { ...baseProduct, whatsappCatalogUrl: 'https://wa.me/p/999999/59175224335' },
+        '59175224335',
+      ),
+    ).toBe('https://wa.me/p/999999/59175224335')
+  })
+
+  it('encodes and parses shared order items accurately', () => {
+    const first = PRODUCTS[0]!
+    const second = PRODUCTS[2]!
+    const encoded = encodeOrderItemsParam([
+      { product: first, quantity: 2 },
+      { product: second, quantity: 1 },
+    ])
+    expect(encoded).toBe(`${first.id}:2,${second.id}:1`)
+
+    const parsed = parseOrderItemsParam(encoded, PRODUCTS)
+    expect(parsed).toHaveLength(2)
+    expect(parsed[0]?.product.id).toBe(first.id)
+    expect(parsed[0]?.quantity).toBe(2)
+    expect(parsed[1]?.product.id).toBe(second.id)
+    expect(parsed[1]?.quantity).toBe(1)
+  })
+
+  it('ignores localhost when building public Open Graph share links', () => {
+    expect(buildProductShareUrl(PRODUCTS[0]!.id, 1, 'http://localhost:5173')).toBeNull()
+    expect(
+      buildOrderShareUrl([{ product: PRODUCTS[0]!, quantity: 1 }], undefined, 'http://127.0.0.1:4173'),
+    ).toBeNull()
   })
 
   it('resolves product image URLs against a base origin or preserves absolute URLs', () => {

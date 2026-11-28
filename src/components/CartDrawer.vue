@@ -5,11 +5,10 @@ import { CATEGORY_MAP } from '@/data/products'
 import { useCartStore } from '@/stores/cart'
 import {
   copyBlobToClipboard,
-  downloadBlob,
   generateOrderCardBlob,
   shareOrDownloadOrderCard,
 } from '@/utils/orderCardCanvas'
-import { formatPrice } from '@/utils/whatsapp'
+import { buildWhatsAppBusinessCatalogUrl, formatPrice } from '@/utils/whatsapp'
 
 const cart = useCartStore()
 const drawerRef = ref<HTMLElement | null>(null)
@@ -25,14 +24,13 @@ let drawerCtx: gsap.Context | undefined
 let copyTimer: ReturnType<typeof setTimeout> | undefined
 let feedbackTimer: ReturnType<typeof setTimeout> | undefined
 
+const waBusinessCatalogUrl = computed(() => buildWhatsAppBusinessCatalogUrl())
+
 const whatsappButtonLabel = computed(() => {
-  if (isGeneratingImage.value) {
-    return 'Preparando tarjetas con fotos...'
-  }
   if (cart.totalItems === 1) {
-    return 'Preparar pedido con foto para WhatsApp'
+    return 'Pedir por WhatsApp (con tarjeta)'
   }
-  return `Preparar pedido (${cart.totalItems} items) con fotos`
+  return `Pedir ${cart.totalItems} artículos por WhatsApp`
 })
 
 function closePreview() {
@@ -101,24 +99,6 @@ async function handleShareOrDownloadPreview() {
     }
   } catch {
     setFeedback('No se pudo exportar la imagen en este dispositivo.')
-  } finally {
-    isGeneratingImage.value = false
-  }
-}
-
-async function handleDirectDownload() {
-  if (isGeneratingImage.value || cart.isEmpty) return
-
-  isGeneratingImage.value = true
-  try {
-    const blob = await generateOrderCardBlob(cart.items, cart.subtotal, {
-      customerName: cart.customerName,
-      note: cart.orderNote,
-    })
-    downloadBlob(blob, 'pedido-magica.png')
-    setFeedback('Tarjeta visual descargada como "pedido-magica.png".')
-  } catch {
-    setFeedback('No se pudo descargar la imagen.')
   } finally {
     isGeneratingImage.value = false
   }
@@ -264,6 +244,14 @@ onUnmounted(() => {
           <button type="button" class="drawer-empty__cta" @click="cart.closeCart()">
             Explorar catálogo
           </button>
+          <a
+            :href="waBusinessCatalogUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="drawer-empty__wa-link"
+          >
+            Ver catálogo en WhatsApp Business
+          </a>
         </div>
 
         <template v-else-if="previewImageUrl">
@@ -424,11 +412,11 @@ onUnmounted(() => {
               {{ feedbackMessage }}
             </p>
 
-            <button
-              type="button"
+            <a
+              :href="cart.whatsappOrderUrl"
+              target="_blank"
+              rel="noopener noreferrer"
               class="drawer-whatsapp-cta"
-              :disabled="isGeneratingImage"
-              @click="prepareOrderPreview"
             >
               <svg
                 width="19"
@@ -446,20 +434,20 @@ onUnmounted(() => {
                 />
               </svg>
               <span>{{ whatsappButtonLabel }}</span>
-            </button>
+            </a>
 
             <div class="drawer-secondary-actions">
               <button
                 type="button"
                 class="drawer-copy-btn"
                 :disabled="isGeneratingImage"
-                @click="handleDirectDownload"
+                @click="prepareOrderPreview"
               >
-                Descargar imagen
+                {{ isGeneratingImage ? 'Creando foto...' : 'Tarjeta con fotos (PNG)' }}
               </button>
 
               <button type="button" class="drawer-copy-btn" @click="copySummary">
-                {{ copied ? '¡Texto copiado!' : 'Copiar texto' }}
+                {{ copied ? '¡Texto copiado!' : 'Copiar resumen' }}
               </button>
             </div>
           </div>
@@ -594,6 +582,19 @@ onUnmounted(() => {
 .drawer-empty__cta:hover {
   background: var(--color-3);
   color: var(--color-5);
+}
+
+.drawer-empty__wa-link {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--color-5);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  transition: opacity 0.18s ease;
+}
+
+.drawer-empty__wa-link:hover {
+  opacity: 0.75;
 }
 
 .drawer-scroll {
@@ -772,12 +773,30 @@ onUnmounted(() => {
 }
 
 .drawer-footer {
-  padding: 1.1rem 1.35rem 1.35rem;
+  padding: 1.1rem 1.35rem calc(1.35rem + env(safe-area-inset-bottom));
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
+}
+
+@media (max-width: 480px) {
+  .drawer-panel {
+    width: 100vw;
+  }
+
+  .drawer-header {
+    padding: 1rem 1.15rem;
+  }
+
+  .drawer-scroll {
+    padding: 1rem 1.15rem;
+  }
+
+  .drawer-footer {
+    padding: 1rem 1.15rem calc(1.15rem + env(safe-area-inset-bottom));
+  }
 }
 
 .drawer-summary {

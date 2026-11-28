@@ -438,4 +438,33 @@ onUnmounted(() => {
   color: var(--color-5);
   font-weight: 600;
 }
+
+@media (max-width: 640px) {
+  .hero-section {
+    padding-top: calc(var(--header-height) + 1.25rem);
+    padding-bottom: 2.25rem;
+  }
+
+  .hero__inner {
+    gap: 1.35rem;
+  }
+
+  .hero__title {
+    font-size: clamp(1.85rem, 8vw, 2.35rem);
+  }
+
+  .hero__subtitle {
+    font-size: 0.92rem;
+  }
+
+  .hero__actions {
+    width: 100%;
+    gap: 0.65rem;
+  }
+
+  .hero__cta {
+    width: 100%;
+    justify-content: center;
+  }
+}
 </style>

@@ -16,6 +16,12 @@ export interface Product {
   image: string
   badge?: string
   featured?: boolean
+  /**
+   * Enlace o ID del producto en tu Catálogo de WhatsApp Business.
+   * Acepta URL completa ("https://wa.me/p/1234567890123456/59175224335")
+   * o solo el ID numérico del artículo ("1234567890123456").
+   */
+  whatsappCatalogUrl?: string
 }
 
 export interface CartItem {

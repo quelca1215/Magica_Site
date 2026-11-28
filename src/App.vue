@@ -4,6 +4,7 @@ import AppFooter from '@/components/AppFooter.vue'
 import AppHeader from '@/components/AppHeader.vue'
 import CartDrawer from '@/components/CartDrawer.vue'
 import CartToast from '@/components/CartToast.vue'
+import MobileBottomBar from '@/components/MobileBottomBar.vue'
 </script>
 
 <template>
@@ -12,6 +13,7 @@ import CartToast from '@/components/CartToast.vue'
     <RouterView />
   </main>
   <AppFooter />
+  <MobileBottomBar />
   <CartDrawer />
   <CartToast />
 </template>

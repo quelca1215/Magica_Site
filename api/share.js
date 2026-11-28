@@ -1,0 +1,245 @@
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+function loadCatalog() {
+  try {
+    const currentDir = dirname(fileURLToPath(import.meta.url))
+    return JSON.parse(readFileSync(resolve(currentDir, '../src/data/catalog.json'), 'utf8'))
+  } catch {
+    return JSON.parse(readFileSync(resolve(process.cwd(), 'src/data/catalog.json'), 'utf8'))
+  }
+}
+
+const catalog = loadCatalog()
+
+const BRAND_NAME = 'MÁGICA'
+const BRAND_TAGLINE = 'Diseño minimalista, detalles con esencia.'
+const CURRENCY = 'BOL'
+const LOCALE = 'es-US'
+
+const CATEGORY_MAP = Object.fromEntries(
+  (catalog.categories || []).map((cat) => [cat.id, cat]),
+)
+const PRODUCT_MAP = Object.fromEntries(
+  (catalog.products || []).map((product) => [product.id, product]),
+)
+
+const CRAWLER_UA_PATTERN =
+  /whatsapp|facebookexternalhit|facebot|twitterbot|telegrambot|discordbot|slackbot|linkedinbot|pinterest|skypeuripreview|vkshare|embedly|quora link preview|applebot|googlebot|bingbot|crawler|spider|preview/i
+
+export function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function formatPrice(amount) {
+  return new Intl.NumberFormat(LOCALE, {
+    style: 'currency',
+    currency: CURRENCY,
+    minimumFractionDigits: amount % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(amount)
+}
+
+function getQueryParam(req, name) {
+  if (req.query && req.query[name] !== undefined) {
+    const val = req.query[name]
+    return Array.isArray(val) ? String(val[0] ?? '') : String(val)
+  }
+  try {
+    const parsed = new URL(req.url || '/', 'https://localhost')
+    return parsed.searchParams.get(name) || ''
+  } catch {
+    return ''
+  }
+}
+
+function resolveOrigin(req) {
+  const rawProto = req.headers?.['x-forwarded-proto'] || 'https'
+  const proto = String(rawProto).split(',')[0].trim() || 'https'
+  const rawHost = req.headers?.['x-forwarded-host'] || req.headers?.host || ''
+  const host = String(rawHost).split(',')[0].trim()
+  if (!host) return ''
+  return `${proto}://${host}`
+}
+
+function toAbsoluteUrl(origin, pathOrUrl) {
+  if (!pathOrUrl) return ''
+  if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl
+  if (!origin) return pathOrUrl
+  const normalizedPath = pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`
+  return `${origin.replace(/\/+$/, '')}${normalizedPath}`
+}
+
+function parseOrderItems(raw) {
+  if (!raw) return []
+  const result = []
+  for (const segment of raw.split(',')) {
+    const [rawId, rawQty] = segment.split(':')
+    const id = (rawId || '').trim()
+    const product = PRODUCT_MAP[id]
+    if (!product) continue
+    const qty = Math.max(1, Math.min(99, Math.floor(Number(rawQty) || 1)))
+    result.push({ product, quantity: qty })
+  }
+  return result
+}
+
+export function buildOgHtml({
+  title,
+  description,
+  image,
+  imageAlt,
+  url,
+  type = 'website',
+  priceAmount,
+  redirectUrl,
+}) {
+  const safeTitle = escapeHtml(title)
+  const safeDesc = escapeHtml(description)
+  const safeImage = escapeHtml(image)
+  const safeImageAlt = escapeHtml(imageAlt || title)
+  const safeUrl = escapeHtml(url)
+  const safeRedirect = escapeHtml(redirectUrl)
+  const imageMime = /\.png(\?|$)/i.test(image) ? 'image/png' : 'image/jpeg'
+
+  const priceMeta =
+    typeof priceAmount === 'number' && Number.isFinite(priceAmount)
+      ? `
+    <meta property="product:price:amount" content="${escapeHtml(priceAmount)}" />
+    <meta property="product:price:currency" content="${escapeHtml(CURRENCY)}" />`
+      : ''
+
+  return `<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${safeTitle}</title>
+    <meta name="description" content="${safeDesc}" />
+    <meta property="og:site_name" content="${escapeHtml(BRAND_NAME)}" />
+    <meta property="og:locale" content="es_ES" />
+    <meta property="og:type" content="${escapeHtml(type)}" />
+    <meta property="og:title" content="${safeTitle}" />
+    <meta property="og:description" content="${safeDesc}" />
+    <meta property="og:url" content="${safeUrl}" />
+    <meta property="og:image" content="${safeImage}" />
+    <meta property="og:image:secure_url" content="${safeImage}" />
+    <meta property="og:image:type" content="${imageMime}" />
+    <meta property="og:image:width" content="1080" />
+    <meta property="og:image:height" content="1080" />
+    <meta property="og:image:alt" content="${safeImageAlt}" />${priceMeta}
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="${safeTitle}" />
+    <meta name="twitter:description" content="${safeDesc}" />
+    <meta name="twitter:image" content="${safeImage}" />
+    <link rel="canonical" href="${safeUrl}" />
+  </head>
+  <body style="font-family:system-ui,-apple-system,sans-serif;background:#FFF4E6;color:#542883;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center;">
+    <main style="max-width:440px;background:#fff;padding:24px;border-radius:20px;box-shadow:0 12px 32px rgba(84,40,131,.12);">
+      <img src="${safeImage}" alt="${safeImageAlt}" style="width:100%;max-height:320px;object-fit:cover;border-radius:14px;margin-bottom:16px;" />
+      <h1 style="font-size:1.25rem;margin:0 0 8px;">${safeTitle}</h1>
+      <p style="font-size:.95rem;margin:0 0 16px;opacity:.85;">${safeDesc}</p>
+      <a href="${safeRedirect}" style="display:inline-block;padding:10px 20px;border-radius:999px;background:#542883;color:#fff;text-decoration:none;font-weight:600;">Ver en catálogo ${escapeHtml(BRAND_NAME)}</a>
+    </main>
+  </body>
+</html>`
+}
+
+export default function handler(req, res) {
+  const origin = resolveOrigin(req)
+  const type = getQueryParam(req, 'type') || 'product'
+  const userAgent = String(req.headers?.['user-agent'] || '')
+  const isCrawler = CRAWLER_UA_PATTERN.test(userAgent)
+
+  const defaultImage = toAbsoluteUrl(
+    origin,
+    catalog.products?.[0]?.image || '/images/products/set-esencia.jpg',
+  )
+
+  let meta = {
+    title: `${BRAND_NAME} · Catálogo Digital`,
+    description: BRAND_TAGLINE,
+    image: defaultImage,
+    imageAlt: BRAND_NAME,
+    url: origin || '/',
+    type: 'website',
+    priceAmount: undefined,
+    redirectUrl: '/',
+  }
+
+  if (type === 'product') {
+    const id = getQueryParam(req, 'id').trim()
+    const qty = Math.max(1, Math.min(99, Math.floor(Number(getQueryParam(req, 'qty')) || 1)))
+    const product = PRODUCT_MAP[id]
+
+    if (product) {
+      const categoryLabel = CATEGORY_MAP[product.type]?.label || 'Catálogo'
+      const total = product.price * qty
+      const qtySuffix = qty > 1 ? ` (${qty}x · Total ${formatPrice(total)})` : ''
+      const queryPart = qty > 1 ? `?qty=${qty}` : ''
+
+      meta = {
+        title: `${product.title} · ${formatPrice(product.price)}${qtySuffix} | ${BRAND_NAME}`,
+        description: `${categoryLabel} — ${product.shortDescription}`,
+        image: toAbsoluteUrl(origin, product.image),
+        imageAlt: product.title,
+        url: toAbsoluteUrl(origin, `/p/${encodeURIComponent(product.id)}${queryPart}`),
+        type: 'product',
+        priceAmount: product.price,
+        redirectUrl: `/?producto=${encodeURIComponent(product.id)}${qty > 1 ? `&qty=${qty}` : ''}`,
+      }
+    }
+  } else if (type === 'order') {
+    const rawItems = getQueryParam(req, 'items').trim()
+    const customerName = getQueryParam(req, 'cliente').trim()
+    const parsedItems = parseOrderItems(rawItems)
+
+    if (parsedItems.length > 0) {
+      const totalQty = parsedItems.reduce((sum, entry) => sum + entry.quantity, 0)
+      const totalAmount = parsedItems.reduce(
+        (sum, entry) => sum + entry.product.price * entry.quantity,
+        0,
+      )
+      const firstItem = parsedItems[0]
+      const summaryParts = parsedItems.map((entry) => `${entry.quantity}x ${entry.product.title}`)
+      const summaryText = summaryParts.join(' · ')
+      const namePrefix = customerName ? `Cliente: ${customerName} — ` : ''
+
+      const shareParams = new URLSearchParams({ items: rawItems })
+      if (customerName) shareParams.set('cliente', customerName)
+
+      const appParams = new URLSearchParams({ pedido: rawItems })
+      if (customerName) appParams.set('cliente', customerName)
+
+      meta = {
+        title: `Pedido ${BRAND_NAME} · ${totalQty} ${totalQty === 1 ? 'artículo' : 'artículos'} (${formatPrice(totalAmount)})`,
+        description: `${namePrefix}${summaryText}`,
+        image: toAbsoluteUrl(origin, firstItem.product.image),
+        imageAlt: `Pedido ${BRAND_NAME}: ${firstItem.product.title}`,
+        url: toAbsoluteUrl(origin, `/pedido?${shareParams.toString()}`),
+        type: 'website',
+        priceAmount: totalAmount,
+        redirectUrl: `/?${appParams.toString()}`,
+      }
+    }
+  }
+
+  res.setHeader('Vary', 'User-Agent')
+
+  if (!isCrawler) {
+    res.setHeader('Cache-Control', 'private, no-store')
+    res.setHeader('Location', meta.redirectUrl)
+    res.status(302).end()
+    return
+  }
+
+  res.setHeader('Content-Type', 'text/html; charset=utf-8')
+  res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=3600')
+  res.status(200).send(buildOgHtml(meta))
+}

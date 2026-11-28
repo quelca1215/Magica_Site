@@ -77,7 +77,7 @@ onUnmounted(() => {
           :value="searchQuery"
           type="search"
           class="search-field__input"
-          placeholder="Buscar por nombre, tipo o descripción..."
+          placeholder="Buscar velas, sérums, tazas, accesorios..."
           autocomplete="off"
           @input="onSearchInput"
         />
@@ -107,22 +107,38 @@ onUnmounted(() => {
       </div>
 
       <div class="sort-control">
-        <label for="catalog-sort-select" class="sort-control__label">Ordenar</label>
-        <select
-          id="catalog-sort-select"
-          :value="sortBy"
-          class="sort-control__select"
-          @change="onSortChange"
-        >
-          <option value="featured">Destacados</option>
-          <option value="price-asc">Precio: menor a mayor</option>
-          <option value="price-desc">Precio: mayor a menor</option>
-        </select>
+        <label for="catalog-sort-select" class="sort-control__label">Ordenar:</label>
+        <div class="sort-control__wrapper">
+          <select
+            id="catalog-sort-select"
+            :value="sortBy"
+            class="sort-control__select"
+            @change="onSortChange"
+          >
+            <option value="featured">Destacados</option>
+            <option value="price-asc">Precio: menor a mayor</option>
+            <option value="price-desc">Precio: mayor a menor</option>
+          </select>
+          <svg
+            class="sort-control__chevron"
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </div>
       </div>
     </div>
 
     <div class="filters-bottom">
-      <div class="category-pills" role="group" aria-label="Filtrar por tipo de producto">
+      <div class="category-pills-scroll" role="group" aria-label="Filtrar por tipo de producto">
         <button
           type="button"
           class="category-pill"
@@ -161,7 +177,7 @@ onUnmounted(() => {
           class="results-meta__reset"
           @click="emit('reset')"
         >
-          Restablecer
+          Restablecer filtros
         </button>
       </div>
     </div>
@@ -190,7 +206,7 @@ onUnmounted(() => {
 
 .search-field {
   position: relative;
-  flex: 1 1 320px;
+  flex: 1 1 300px;
   display: flex;
   align-items: center;
 }
@@ -209,7 +225,7 @@ onUnmounted(() => {
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-subtle);
   background: var(--color-2);
-  font-size: 0.94rem;
+  font-size: 0.92rem;
   transition:
     border-color 0.2s ease,
     background-color 0.2s ease,
@@ -274,11 +290,18 @@ onUnmounted(() => {
   font-size: 0.84rem;
   font-weight: 600;
   color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.sort-control__wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
 }
 
 .sort-control__select {
   height: 46px;
-  padding: 0 1rem;
+  padding: 0 2.2rem 0 1rem;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-subtle);
   background: var(--color-2);
@@ -286,6 +309,11 @@ onUnmounted(() => {
   font-weight: 500;
   color: var(--ink-primary);
   cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease;
 }
 
 .sort-control__select:focus {
@@ -293,6 +321,13 @@ onUnmounted(() => {
   background: var(--color-1);
   border-color: var(--color-4);
   box-shadow: 0 0 0 3px var(--color-3);
+}
+
+.sort-control__chevron {
+  position: absolute;
+  right: 0.85rem;
+  color: var(--ink-muted);
+  pointer-events: none;
 }
 
 .filters-bottom {
@@ -303,24 +338,35 @@ onUnmounted(() => {
   flex-wrap: wrap;
 }
 
-.category-pills {
+/* Horizontal scrollable track on tablet & mobile */
+.category-pills-scroll {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 0.5rem;
+  overflow-x: auto;
+  padding: 0.2rem 0.1rem 0.4rem;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  max-width: 100%;
+}
+
+.category-pills-scroll::-webkit-scrollbar {
+  display: none;
 }
 
 .category-pill {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   gap: 0.48rem;
-  padding: 0.48rem 0.85rem;
+  padding: 0.46rem 0.85rem;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-subtle);
   background: var(--color-2);
   color: var(--ink-secondary);
   font-size: 0.86rem;
   font-weight: 600;
+  white-space: nowrap;
   transition:
     background-color 0.2s ease,
     border-color 0.2s ease,
@@ -332,6 +378,10 @@ onUnmounted(() => {
   border-color: var(--color-4);
   color: var(--ink-primary);
   transform: translateY(-1px);
+}
+
+.category-pill:active {
+  transform: scale(0.96);
 }
 
 .category-pill.is-active {
@@ -358,7 +408,7 @@ onUnmounted(() => {
 
 .category-pill__count {
   font-size: 0.76rem;
-  opacity: 0.78;
+  opacity: 0.8;
 }
 
 .results-meta {
@@ -367,6 +417,7 @@ onUnmounted(() => {
   gap: 0.75rem;
   font-size: 0.84rem;
   color: var(--ink-secondary);
+  flex-wrap: wrap;
 }
 
 .results-meta__reset {
@@ -375,9 +426,45 @@ onUnmounted(() => {
   color: var(--color-5);
   text-decoration: underline;
   text-underline-offset: 3px;
+  transition: opacity 0.15s ease;
 }
 
 .results-meta__reset:hover {
   opacity: 0.72;
+}
+
+@media (max-width: 640px) {
+  .catalog-filters {
+    padding: 0.95rem;
+    gap: 0.85rem;
+  }
+
+  .filters-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.65rem;
+  }
+
+  .search-field {
+    width: 100%;
+    flex: none;
+  }
+
+  .sort-control {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .sort-control__wrapper {
+    flex: 1;
+  }
+
+  .sort-control__select {
+    width: 100%;
+  }
+
+  .search-field__shortcut {
+    display: none;
+  }
 }
 </style>

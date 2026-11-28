@@ -1,9 +1,12 @@
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
-import { storeConfig } from '@/config/store'
 import { PRODUCTS } from '@/data/products'
 import type { CartItem, Product } from '@/types/catalog'
-import { buildCartOrderMessage, buildWhatsAppUrl } from '@/utils/whatsapp'
+import {
+  buildCartOrderMessage,
+  buildWhatsAppUrl,
+  resolveStoreWhatsAppPhone,
+} from '@/utils/whatsapp'
 
 const STORAGE_KEY = 'magica_catalog_cart_v1'
 
@@ -96,7 +99,7 @@ export const useCartStore = defineStore('cart', () => {
   )
 
   const whatsappOrderUrl = computed(() =>
-    buildWhatsAppUrl(storeConfig.whatsappPhone, orderMessage.value),
+    buildWhatsAppUrl(resolveStoreWhatsAppPhone(), orderMessage.value),
   )
 
   function showToast(message: string) {

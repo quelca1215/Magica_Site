@@ -1,0 +1,16 @@
+{
+  "rewrites": [
+    {
+      "source": "/p/:id",
+      "destination": "/api/share?type=product&id=:id"
+    },
+    {
+      "source": "/pedido",
+      "destination": "/api/share?type=order"
+    },
+    {
+      "source": "/((?!api/|images/|assets/|favicon).*)",
+      "destination": "/index.html"
+    }
+  ]
+}
