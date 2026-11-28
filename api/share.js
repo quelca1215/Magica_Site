@@ -25,10 +25,20 @@ const STATIC_PRODUCT_MAP = Object.fromEntries(
   (catalog.products || []).map((product) => [product.id, product]),
 )
 
+function normalizeSupabaseOrigin(raw) {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) return ''
+  try {
+    return new URL(trimmed).origin
+  } catch {
+    return trimmed.replace(/\/+(rest|auth|storage)\/v1.*$/i, '').replace(/\/+$/, '')
+  }
+}
+
 async function loadLiveProductMap() {
-  const supabaseUrl = String(
+  const supabaseUrl = normalizeSupabaseOrigin(
     process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '',
-  ).trim()
+  )
   const supabaseKey = String(
     process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '',
   ).trim()
