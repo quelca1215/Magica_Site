@@ -55,7 +55,27 @@ onUnmounted(() => {
         <p class="app-footer__note">
           Pedidos atendidos directamente vía WhatsApp · {{ new Date().getFullYear() }}
         </p>
-        <RouterLink to="/admin" class="app-footer__admin">Admin</RouterLink>
+        <RouterLink
+          to="/login"
+          class="app-footer__admin"
+          title="Acceso solo para administrador de la tienda"
+        >
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+          </svg>
+          <span>Acceso tienda</span>
+        </RouterLink>
       </div>
     </div>
   </footer>
@@ -108,18 +128,25 @@ onUnmounted(() => {
 }
 
 .app-footer__admin {
-  font-size: 0.78rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.74rem;
   font-weight: 600;
   color: var(--ink-muted);
-  opacity: 0.7;
+  opacity: 0.58;
+  padding: 0.22rem 0.55rem;
+  border-radius: var(--radius-pill);
   transition:
     opacity 0.18s ease,
-    color 0.18s ease;
+    color 0.18s ease,
+    background-color 0.18s ease;
 }
 
 .app-footer__admin:hover {
   opacity: 1;
   color: var(--color-5);
+  background: var(--color-2);
 }
 
 @media (max-width: 640px) {

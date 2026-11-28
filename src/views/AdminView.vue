@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import type { Session } from '@supabase/supabase-js'
 import BrandLogo from '@/components/BrandLogo.vue'
 import { useIntro } from '@/composables/useIntro'
@@ -12,15 +12,12 @@ import { getDiscountPercent, getEffectivePrice, type Product } from '@/types/cat
 import { slugifyProductId, uploadProductImage } from '@/utils/imageUpload'
 import { formatPrice, normalizeText } from '@/utils/whatsapp'
 
+const router = useRouter()
 const catalog = useCatalogStore()
 const { completeIntro } = useIntro()
 
 const session = ref<Session | null>(null)
 const isAuthLoading = ref(true)
-const email = ref('')
-const password = ref('')
-const authError = ref<string | null>(null)
-const isLoggingIn = ref(false)
 
 const activeTab = ref<'products' | 'categories'>('products')
 const adminSearch = ref('')
@@ -209,30 +206,11 @@ function onFileSelected(event: Event) {
   }
 }
 
-async function handleLogin() {
-  if (!supabase || isLoggingIn.value) return
-  isLoggingIn.value = true
-  authError.value = null
-
-  try {
-    const { error } = await supabase.auth.signInWithPassword({
-      email: email.value.trim(),
-      password: password.value,
-    })
-    if (error) {
-      authError.value = 'Correo o contraseña incorrectos. Verifica tus datos en Supabase Auth.'
-      return
-    }
-    password.value = ''
-  } finally {
-    isLoggingIn.value = false
-  }
-}
-
 async function handleLogout() {
   if (!supabase) return
   await supabase.auth.signOut()
   session.value = null
+  await router.replace('/login')
 }
 
 async function handleCreateCategory() {
@@ -449,14 +427,19 @@ onMounted(async () => {
   session.value = data.session
   isAuthLoading.value = false
 
-  if (session.value) {
-    await catalog.fetchAdminProducts()
+  if (!session.value) {
+    await router.replace('/login')
+    return
   }
+
+  await catalog.fetchAdminProducts()
 
   const { data: listener } = supabase.auth.onAuthStateChange(async (_event, nextSession) => {
     session.value = nextSession
     if (nextSession) {
       await catalog.fetchAdminProducts()
+    } else {
+      await router.replace('/login')
     }
   })
 
@@ -472,6 +455,24 @@ onUnmounted(() => {
 
 <template>
   <section class="admin-page">
+    <!-- Barra superior exclusiva del Administrador (sin búsqueda, chat ni carrito de tienda) -->
+    <header v-if="session" class="admin-topbar">
+      <div class="container admin-topbar__inner">
+        <div class="admin-topbar__brand">
+          <BrandLogo size="sm" />
+          <div>
+            <strong class="admin-topbar__name">{{ storeConfig.brandName }} · Admin</strong>
+            <span class="admin-topbar__email">{{ session.user.email }}</span>
+          </div>
+        </div>
+
+        <div class="admin-topbar__actions">
+          <RouterLink to="/" class="admin-btn-secondary">Ver tienda</RouterLink>
+          <button type="button" class="admin-btn-ghost" @click="handleLogout">Cerrar sesión</button>
+        </div>
+      </div>
+    </header>
+
     <div class="container admin-container">
       <!-- Caso 1: Supabase no configurado -->
       <div v-if="!isSupabaseConfigured" class="admin-card admin-setup">
@@ -487,75 +488,18 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
         <RouterLink to="/" class="admin-btn-primary">Volver al catálogo</RouterLink>
       </div>
 
-      <!-- Caso 2: Cargando -->
-      <div v-else-if="isAuthLoading" class="admin-card admin-center">
+      <!-- Caso 2: Cargando o redirigiendo a /login -->
+      <div v-else-if="isAuthLoading || !session" class="admin-card admin-center">
         <div class="admin-spinner" aria-hidden="true"></div>
         <p>Verificando sesión...</p>
       </div>
 
-      <!-- Caso 3: Login -->
-      <div v-else-if="!session" class="admin-card admin-login">
-        <div class="admin-login__brand">
-          <BrandLogo size="sm" />
-          <span class="admin-eyebrow">Panel Vendedor · {{ storeConfig.brandName }}</span>
-          <h1 class="admin-heading">Administrar Inventario</h1>
-          <p class="admin-subtitle">
-            Crea tus categorías, subcategorías, productos con fotos, ofertas y stock desde tu
-            celular.
-          </p>
-        </div>
-
-        <form class="admin-form" @submit.prevent="handleLogin">
-          <div class="field">
-            <label for="admin-email" class="field__label">Correo electrónico</label>
-            <input
-              id="admin-email"
-              v-model="email"
-              type="email"
-              required
-              autocomplete="email"
-              placeholder="vendedor@tienda.com"
-              class="field__input"
-            />
-          </div>
-
-          <div class="field">
-            <label for="admin-password" class="field__label">Contraseña</label>
-            <input
-              id="admin-password"
-              v-model="password"
-              type="password"
-              required
-              autocomplete="current-password"
-              placeholder="••••••••"
-              class="field__input"
-            />
-          </div>
-
-          <p v-if="authError" class="admin-alert admin-alert--error" role="alert">
-            {{ authError }}
-          </p>
-
-          <button type="submit" class="admin-btn-primary" :disabled="isLoggingIn">
-            {{ isLoggingIn ? 'Ingresando...' : 'Ingresar al panel' }}
-          </button>
-
-          <RouterLink to="/" class="admin-back-link">← Volver a la tienda pública</RouterLink>
-        </form>
-      </div>
-
-      <!-- Caso 4: Dashboard -->
+      <!-- Caso 3: Dashboard exclusivo de administración -->
       <div v-else class="admin-dashboard">
         <div class="dashboard-header">
           <div>
-            <span class="admin-eyebrow">Panel Vendedor · Supabase 3FN</span>
-            <h1 class="admin-heading">Inventario {{ storeConfig.brandName }}</h1>
-            <p class="admin-subtitle">{{ session.user.email }}</p>
-          </div>
-
-          <div class="dashboard-header__actions">
-            <RouterLink to="/" class="admin-btn-secondary">Ver tienda</RouterLink>
-            <button type="button" class="admin-btn-ghost" @click="handleLogout">Salir</button>
+            <span class="admin-eyebrow">Gestión de Inventario</span>
+            <h1 class="admin-heading">Panel de {{ storeConfig.brandName }}</h1>
           </div>
         </div>
 
@@ -1088,8 +1032,56 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
 
 <style scoped>
 .admin-page {
-  padding: calc(var(--header-height) + 1.5rem) 0 4rem;
-  min-height: 80vh;
+  padding: 0 0 4rem;
+  min-height: 100vh;
+}
+
+.admin-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 1.5rem;
+}
+
+.admin-topbar__inner {
+  max-width: 980px;
+  min-height: 64px;
+  padding-block: 0.6rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.admin-topbar__brand {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+
+.admin-topbar__name {
+  display: block;
+  font-size: 0.94rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--ink-primary);
+}
+
+.admin-topbar__email {
+  display: block;
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+}
+
+.admin-topbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 .admin-container {

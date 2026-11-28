@@ -8,11 +8,19 @@ const router = createRouter({
       path: '/',
       name: 'catalog',
       component: CatalogView,
+      meta: { layout: 'storefront' },
+    },
+    {
+      path: '/login',
+      name: 'login',
+      component: () => import('@/views/LoginView.vue'),
+      meta: { layout: 'admin' },
     },
     {
       path: '/admin',
       name: 'admin',
       component: () => import('@/views/AdminView.vue'),
+      meta: { layout: 'admin' },
     },
     {
       path: '/:pathMatch(.*)*',

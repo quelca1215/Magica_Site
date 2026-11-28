@@ -267,8 +267,25 @@ left join public.subcategories s on s.id = p.subcategory_id
 left join public.product_offers o on o.product_id = p.id;
 
 -- ============================================================================
--- 6. SEGURIDAD: Row Level Security (RLS)
+-- 6. PERMISOS DE ROLES (GRANT) + SEGURIDAD Row Level Security (RLS)
 -- ============================================================================
+grant usage on schema public to anon, authenticated;
+
+grant select on
+  public.categories,
+  public.subcategories,
+  public.products,
+  public.product_offers,
+  public.v_catalog_products
+to anon, authenticated;
+
+grant insert, update, delete on
+  public.categories,
+  public.subcategories,
+  public.products,
+  public.product_offers
+to authenticated;
+
 alter table public.categories enable row level security;
 alter table public.subcategories enable row level security;
 alter table public.products enable row level security;
