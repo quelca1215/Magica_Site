@@ -4,7 +4,7 @@ import { gsap, prefersReducedMotion } from '@/composables/useGsap'
 import { CATEGORY_MAP } from '@/data/products'
 import { useCartStore } from '@/stores/cart'
 import type { Product } from '@/types/catalog'
-import { formatPrice } from '@/utils/whatsapp'
+import { buildCardOnlyWhatsAppUrl, formatPrice } from '@/utils/whatsapp'
 
 interface Props {
   product: Product | null
@@ -26,13 +26,10 @@ let modalCtx: gsap.Context | undefined
 
 const category = computed(() => (props.product ? CATEGORY_MAP[props.product.type] : null))
 
-function sendSingleProductCard() {
-  if (!props.product) return
-  const targetProduct = props.product
-  const targetQty = quantity.value
-  emit('close')
-  cart.openCardSender([{ product: targetProduct, quantity: targetQty }])
-}
+const directCardWhatsAppUrl = computed(() => {
+  if (!props.product) return '#'
+  return buildCardOnlyWhatsAppUrl([{ product: props.product, quantity: quantity.value }])
+})
 
 function addAndClose() {
   if (!props.product) return
@@ -175,10 +172,11 @@ onUnmounted(() => {
                 <span class="tabular-nums">{{ formatPrice(product.price * quantity) }}</span>
               </button>
 
-              <button
-                type="button"
+              <a
+                :href="directCardWhatsAppUrl"
+                target="_blank"
+                rel="noopener noreferrer"
                 class="modal-btn-whatsapp"
-                @click="sendSingleProductCard"
               >
                 <svg
                   width="18"
@@ -196,7 +194,7 @@ onUnmounted(() => {
                   />
                 </svg>
                 <span>Enviar tarjeta por WhatsApp</span>
-              </button>
+              </a>
             </div>
           </div>
         </div>

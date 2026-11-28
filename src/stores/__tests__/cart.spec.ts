@@ -40,8 +40,9 @@ describe('useCartStore', () => {
     cart.addItem(serum, 2)
 
     expect(cart.whatsappOrderUrl).toContain('https://wa.me/')
-    expect(decodeURIComponent(cart.whatsappOrderUrl)).toContain(serum.title)
-    expect(decodeURIComponent(cart.whatsappOrderUrl)).toContain('Valeria')
+    expect(decodeURIComponent(cart.whatsappOrderUrl)).toContain(serum.id)
+    expect(cart.orderMessage).toContain(serum.title)
+    expect(cart.orderMessage).toContain('Valeria')
 
     cart.clearCart()
     expect(cart.isEmpty).toBe(true)

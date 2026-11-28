@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { PRODUCTS } from '@/data/products'
 import {
+  buildCardOnlyWhatsAppUrl,
   buildCartOrderMessage,
   buildOrderShareUrl,
   buildProductShareUrl,
@@ -72,6 +73,32 @@ describe('whatsapp & catalog utils', () => {
     const url = buildWhatsAppUrl('+57 300 111 2233', 'Hola Mágica')
     expect(url).toBe('https://wa.me/573001112233?text=Hola%20M%C3%A1gica')
     expect(buildWhatsAppDirectChatUrl('59157184345')).toBe('https://wa.me/59157184345')
+
+    const first = PRODUCTS[0]!
+    const second = PRODUCTS[2]!
+    const singleCardLink = buildCardOnlyWhatsAppUrl([{ product: first, quantity: 1 }], {
+      baseUrl: 'https://magica-site.vercel.app',
+      phone: '59157184345',
+    })
+    expect(singleCardLink).toBe(
+      `https://wa.me/59157184345?text=${encodeURIComponent(`https://magica-site.vercel.app/p/${first.id}`)}`,
+    )
+
+    const multiCardLink = buildCardOnlyWhatsAppUrl(
+      [
+        { product: first, quantity: 2 },
+        { product: second, quantity: 1 },
+      ],
+      {
+        baseUrl: 'https://magica-site.vercel.app',
+        phone: '59157184345',
+      },
+    )
+    expect(multiCardLink).toContain('https://wa.me/59157184345?text=')
+    expect(decodeURIComponent(multiCardLink)).toContain(
+      `https://magica-site.vercel.app/pedido?items=${first.id}:2,${second.id}:1`,
+    )
+    expect(decodeURIComponent(multiCardLink)).not.toContain('Total estimado')
   })
 
   it('builds WhatsApp Business catalog and product links', () => {

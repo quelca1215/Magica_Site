@@ -3,8 +3,8 @@ import { defineStore } from 'pinia'
 import { PRODUCTS } from '@/data/products'
 import type { CartItem, Product } from '@/types/catalog'
 import {
+  buildCardOnlyWhatsAppUrl,
   buildCartOrderMessage,
-  buildWhatsAppUrl,
   resolveStoreWhatsAppPhone,
 } from '@/utils/whatsapp'
 
@@ -100,7 +100,10 @@ export const useCartStore = defineStore('cart', () => {
   )
 
   const whatsappOrderUrl = computed(() =>
-    buildWhatsAppUrl(resolveStoreWhatsAppPhone(), orderMessage.value),
+    buildCardOnlyWhatsAppUrl(items.value, {
+      customerName: customerName.value,
+      phone: resolveStoreWhatsAppPhone(),
+    }),
   )
 
   function showToast(message: string) {

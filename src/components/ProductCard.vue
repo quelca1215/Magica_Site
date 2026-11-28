@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { CATEGORY_MAP } from '@/data/products'
 import { useCartStore } from '@/stores/cart'
 import type { Product } from '@/types/catalog'
-import { formatPrice } from '@/utils/whatsapp'
+import { buildCardOnlyWhatsAppUrl, formatPrice } from '@/utils/whatsapp'
 
 interface Props {
   product: Product
@@ -23,14 +23,14 @@ const cart = useCartStore()
 const category = computed(() => CATEGORY_MAP[props.product.type])
 const quantityInCart = computed(() => cart.getQuantity(props.product.id))
 
-function sendProductCard() {
-  cart.openCardSender([
+const directCardWhatsAppUrl = computed(() =>
+  buildCardOnlyWhatsAppUrl([
     {
       product: props.product,
       quantity: Math.max(1, quantityInCart.value),
     },
-  ])
-}
+  ]),
+)
 
 const badgeToneClass = computed(() => {
   if (props.product.badge === 'Nuevo') return 'badge--secondary'
@@ -154,12 +154,13 @@ const badgeToneClass = computed(() => {
           </button>
         </div>
 
-        <button
-          type="button"
+        <a
+          :href="directCardWhatsAppUrl"
+          target="_blank"
+          rel="noopener noreferrer"
           class="btn-whatsapp"
-          :title="`Enviar tarjeta de ${product.title} por WhatsApp`"
-          :aria-label="`Enviar tarjeta de ${product.title} por WhatsApp`"
-          @click="sendProductCard"
+          :title="`Pedir ${product.title} por WhatsApp`"
+          :aria-label="`Pedir ${product.title} por WhatsApp`"
         >
           <svg
             width="15"
@@ -177,7 +178,7 @@ const badgeToneClass = computed(() => {
             />
           </svg>
           <span class="btn-whatsapp__label">Pedir</span>
-        </button>
+        </a>
       </div>
     </div>
   </article>

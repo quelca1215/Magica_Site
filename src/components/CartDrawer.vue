@@ -236,10 +236,11 @@ onUnmounted(() => {
               </button>
             </div>
 
-            <button
-              type="button"
+            <a
+              :href="cart.whatsappOrderUrl"
+              target="_blank"
+              rel="noopener noreferrer"
               class="drawer-whatsapp-cta"
-              @click="cart.openCardSender()"
             >
               <svg
                 width="19"
@@ -257,7 +258,7 @@ onUnmounted(() => {
                 />
               </svg>
               <span>{{ whatsappButtonLabel }}</span>
-            </button>
+            </a>
           </div>
         </template>
       </aside>

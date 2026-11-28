@@ -133,13 +133,10 @@ export function buildOrderShareUrl(
   const encodedItems = encodeOrderItemsParam(items)
   if (!encodedItems) return null
 
-  const params = new URLSearchParams({ items: encodedItems })
   const trimmedName = options?.customerName?.trim()
-  if (trimmedName) {
-    params.set('cliente', trimmedName)
-  }
+  const nameQuery = trimmedName ? `&cliente=${encodeURIComponent(trimmedName)}` : ''
 
-  return `${origin}/pedido?${params.toString()}`
+  return `${origin}/pedido?items=${encodedItems}${nameQuery}`
 }
 
 export function buildWhatsAppBusinessCatalogUrl(
@@ -274,4 +271,28 @@ export function buildWhatsAppUrl(phone: string, message: string): string {
 export function buildWhatsAppDirectChatUrl(phone: string = resolveStoreWhatsAppPhone()): string {
   const digits = sanitizePhone(phone)
   return `https://wa.me/${digits}`
+}
+
+/**
+ * Construye el enlace directo al chat de WhatsApp Business enviando ÚNICAMENTE
+ * la URL visual Open Graph (/p/... o /pedido?items=...) sin bloques largos de texto.
+ * Al abrir WhatsApp, redirige directo a tu número y muestra la tarjeta visual del pedido.
+ */
+export function buildCardOnlyWhatsAppUrl(
+  items: CartItem[],
+  options?: { customerName?: string; baseUrl?: string; phone?: string },
+): string {
+  const targetPhone = options?.phone ?? resolveStoreWhatsAppPhone()
+  if (items.length === 0) {
+    return buildWhatsAppDirectChatUrl(targetPhone)
+  }
+
+  const shareUrl = buildOrderShareUrl(items, { customerName: options?.customerName }, options?.baseUrl)
+  if (shareUrl) {
+    return buildWhatsAppUrl(targetPhone, shareUrl)
+  }
+
+  // Respaldo compacto solo si se prueba en localhost sin siteUrl configurado
+  const compactItems = items.map((entry) => `${entry.quantity}x ${entry.product.title}`).join(', ')
+  return buildWhatsAppUrl(targetPhone, compactItems)
 }
