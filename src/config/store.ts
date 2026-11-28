@@ -32,7 +32,7 @@ export const storeConfig = {
    * Dominio público de tu sitio en Vercel (opcional, ej: 'https://magica-site.vercel.app').
    * Si se deja vacío (''), se detecta automáticamente desde window.location.origin en producción.
    */
-  siteUrl: '',
+  siteUrl: 'https://magica-site.vercel.app',
   currency: 'BOL',
   locale: 'es-US',
 } as const
