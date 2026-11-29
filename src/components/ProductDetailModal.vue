@@ -19,13 +19,11 @@ interface Props {
   product: Product | null
   initialQuantity?: number
   initialVariantSlug?: string | null
-  readonly?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
   initialQuantity: 1,
   initialVariantSlug: null,
-  readonly: false,
 })
 
 const emit = defineEmits<{
@@ -137,7 +135,7 @@ const directCardWhatsAppUrl = computed(() => {
 })
 
 function addAndClose() {
-  if (!props.product || isOutOfStock.value || props.readonly) return
+  if (!props.product || isOutOfStock.value) return
   cart.addItem(props.product, quantity.value, selectedVariant.value)
   emit('close')
 }
@@ -159,7 +157,7 @@ watch(
     if (typeof document !== 'undefined') {
       if (current) {
         document.body.style.overflow = 'hidden'
-      } else if (!props.readonly && !cart.isOpen) {
+      } else if (!cart.isOpen) {
         document.body.style.overflow = ''
       }
     }
@@ -211,7 +209,7 @@ onUnmounted(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', handleKeydown, true)
   }
-  if (typeof document !== 'undefined' && !props.readonly && !cart.isOpen) {
+  if (typeof document !== 'undefined' && !cart.isOpen) {
     document.body.style.overflow = ''
   }
 })
@@ -389,78 +387,76 @@ onUnmounted(() => {
 
             <p class="modal-description">{{ product.fullDescription }}</p>
 
-            <template v-if="!readonly">
-              <div v-if="!isOutOfStock" class="modal-qty-row">
-                <span class="modal-qty-label">Cantidad</span>
-                <div class="qty-picker">
-                  <button
-                    type="button"
-                    class="qty-picker__btn"
-                    aria-label="Disminuir cantidad"
-                    @click="quantity = Math.max(1, quantity - 1)"
-                  >
-                    −
-                  </button>
-                  <span class="qty-picker__value tabular-nums">{{ quantity }}</span>
-                  <button
-                    type="button"
-                    class="qty-picker__btn"
-                    :disabled="quantity >= activeStock"
-                    aria-label="Aumentar cantidad"
-                    @click="quantity = Math.min(activeStock, quantity + 1)"
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
-
-              <div class="modal-actions">
+            <div v-if="!isOutOfStock" class="modal-qty-row">
+              <span class="modal-qty-label">Cantidad</span>
+              <div class="qty-picker">
                 <button
                   type="button"
-                  class="modal-btn-primary"
-                  :disabled="isOutOfStock"
-                  @click="addAndClose"
+                  class="qty-picker__btn"
+                  aria-label="Disminuir cantidad"
+                  @click="quantity = Math.max(1, quantity - 1)"
                 >
-                  <template v-if="isOutOfStock">
-                    {{
-                      selectedVariant
-                        ? `Agotado en ${selectedVariant.colorName}`
-                        : 'Producto agotado'
-                    }}
-                  </template>
-                  <template v-else>
-                    <span>Agregar al carrito</span>
-                    <span class="modal-btn-primary__dot" aria-hidden="true">·</span>
-                    <span class="tabular-nums">{{ formatPrice(effectivePrice * quantity) }}</span>
-                  </template>
+                  −
                 </button>
-
-                <a
-                  v-if="!isOutOfStock"
-                  :href="directCardWhatsAppUrl"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="modal-btn-whatsapp"
+                <span class="qty-picker__value tabular-nums">{{ quantity }}</span>
+                <button
+                  type="button"
+                  class="qty-picker__btn"
+                  :disabled="quantity >= activeStock"
+                  aria-label="Aumentar cantidad"
+                  @click="quantity = Math.min(activeStock, quantity + 1)"
                 >
-                  <svg
-                    width="18"
-                    height="18"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path
-                      d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"
-                    />
-                  </svg>
-                  <span>Comprar solo este producto</span>
-                </a>
+                  +
+                </button>
               </div>
-            </template>
+            </div>
+
+            <div class="modal-actions">
+              <button
+                type="button"
+                class="modal-btn-primary"
+                :disabled="isOutOfStock"
+                @click="addAndClose"
+              >
+                <template v-if="isOutOfStock">
+                  {{
+                    selectedVariant
+                      ? `Agotado en ${selectedVariant.colorName}`
+                      : 'Producto agotado'
+                  }}
+                </template>
+                <template v-else>
+                  <span>Agregar al carrito</span>
+                  <span class="modal-btn-primary__dot" aria-hidden="true">·</span>
+                  <span class="tabular-nums">{{ formatPrice(effectivePrice * quantity) }}</span>
+                </template>
+              </button>
+
+              <a
+                v-if="!isOutOfStock"
+                :href="directCardWhatsAppUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="modal-btn-whatsapp"
+              >
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"
+                  />
+                </svg>
+                <span>Comprar solo este producto</span>
+              </a>
+            </div>
           </div>
         </div>
       </div>

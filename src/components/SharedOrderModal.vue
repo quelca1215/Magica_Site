@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import BrandLogo from '@/components/BrandLogo.vue'
+import QuoteItemModal from '@/components/QuoteItemModal.vue'
 import { gsap, prefersReducedMotion } from '@/composables/useGsap'
 import { storeConfig } from '@/config/store'
 import { resolveCategoryLabel } from '@/data/products'
@@ -12,7 +13,6 @@ import {
   getEffectivePrice,
   getProductDisplayImage,
   type CartItem,
-  type Product,
 } from '@/types/catalog'
 import { formatPrice } from '@/utils/whatsapp'
 
@@ -31,12 +31,12 @@ const props = withDefaults(defineProps<Props>(), {
 
 const emit = defineEmits<{
   close: []
-  'inspect-product': [product: Product, variantSlug?: string]
 }>()
 
 const cart = useCartStore()
 const catalog = useCatalogStore()
 const panelRef = ref<HTMLElement | null>(null)
+const inspectedItem = ref<CartItem | null>(null)
 let modalCtx: gsap.Context | undefined
 
 const isOpen = computed(() => props.isLoading || props.items.length > 0)
@@ -53,13 +53,16 @@ const totalSavings = computed(() =>
 )
 
 function handleKeydown(event: KeyboardEvent) {
-  if (!isOpen.value) return
+  if (!isOpen.value || inspectedItem.value) return
   if (event.key === 'Escape') {
     emit('close')
   }
 }
 
 watch(isOpen, async (open) => {
+  if (!open) {
+    inspectedItem.value = null
+  }
   if (typeof document !== 'undefined') {
     document.body.style.overflow = open ? 'hidden' : ''
   }
@@ -186,8 +189,8 @@ onUnmounted(() => {
                 <button
                   type="button"
                   class="ticket-item__media"
-                  :title="`Ver fotos de ${item.product.title}`"
-                  @click="emit('inspect-product', item.product, item.variant?.colorSlug)"
+                  :title="`Ver ficha de ${item.product.title}`"
+                  @click="inspectedItem = item"
                 >
                   <img
                     :src="getProductDisplayImage(item.product, item.variant)"
@@ -221,7 +224,7 @@ onUnmounted(() => {
                   <button
                     type="button"
                     class="ticket-item__title"
-                    @click="emit('inspect-product', item.product, item.variant?.colorSlug)"
+                    @click="inspectedItem = item"
                   >
                     {{ item.product.title }}
                   </button>
@@ -286,6 +289,8 @@ onUnmounted(() => {
       </div>
     </div>
   </Teleport>
+
+  <QuoteItemModal :item="inspectedItem" @close="inspectedItem = null" />
 </template>
 
 <style scoped>
