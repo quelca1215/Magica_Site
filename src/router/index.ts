@@ -11,6 +11,18 @@ const router = createRouter({
       meta: { layout: 'storefront' },
     },
     {
+      path: '/p/:id',
+      name: 'shared-product',
+      component: CatalogView,
+      meta: { layout: 'storefront' },
+    },
+    {
+      path: '/pedido',
+      name: 'shared-order',
+      component: CatalogView,
+      meta: { layout: 'storefront' },
+    },
+    {
       path: '/login',
       name: 'login',
       component: () => import('@/views/LoginView.vue'),

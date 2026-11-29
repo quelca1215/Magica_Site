@@ -49,19 +49,24 @@ describe('useCartStore', () => {
     expect(cart.totalItems).toBe(0)
   })
 
-  it('persists cart items in localStorage', async () => {
-    const cart = useCartStore()
+  it('starts empty, clears legacy cart cache, and does not persist items across visits', async () => {
     const cup = PRODUCTS[6]!
-    cart.addItem(cup, 2)
+    localStorage.setItem(
+      'magica_catalog_cart_v1',
+      JSON.stringify([{ productId: cup.id, quantity: 2 }]),
+    )
 
+    const cart = useCartStore()
+    expect(cart.isEmpty).toBe(true)
+    expect(localStorage.getItem('magica_catalog_cart_v1')).toBeNull()
+
+    cart.addItem(cup, 2)
     await nextTick()
-    const saved = localStorage.getItem('magica_catalog_cart_v1')
-    expect(saved).toBeTruthy()
-    expect(saved).toContain(cup.id)
+    expect(localStorage.getItem('magica_catalog_cart_v1')).toBeNull()
 
     setActivePinia(createPinia())
-    const hydratedCart = useCartStore()
-    expect(hydratedCart.getQuantity(cup.id)).toBe(2)
+    const freshCart = useCartStore()
+    expect(freshCart.isEmpty).toBe(true)
   })
 
   it('uses offer price for subtotal and enforces product stock limits', () => {

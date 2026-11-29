@@ -4,7 +4,12 @@ import { gsap, prefersReducedMotion } from '@/composables/useGsap'
 import { resolveCategoryLabel } from '@/data/products'
 import { useCartStore } from '@/stores/cart'
 import { useCatalogStore } from '@/stores/catalog'
-import { getDiscountPercent, getEffectivePrice, type Product } from '@/types/catalog'
+import {
+  getDiscountPercent,
+  getEffectivePrice,
+  getProductImages,
+  type Product,
+} from '@/types/catalog'
 import { buildCardOnlyWhatsAppUrl, formatPrice } from '@/utils/whatsapp'
 
 interface Props {
@@ -23,15 +28,26 @@ const emit = defineEmits<{
 const cart = useCartStore()
 const catalog = useCatalogStore()
 const quantity = ref(1)
+const activeImageIdx = ref(0)
 const panelRef = ref<HTMLElement | null>(null)
 let modalCtx: gsap.Context | undefined
 
 const categoryLabel = computed(() =>
   props.product ? resolveCategoryLabel(props.product, catalog.categories) : null,
 )
+const productImages = computed(() => (props.product ? getProductImages(props.product) : []))
+const activeImageUrl = computed(
+  () => productImages.value[activeImageIdx.value] ?? props.product?.image ?? '',
+)
 const effectivePrice = computed(() => (props.product ? getEffectivePrice(props.product) : 0))
 const discountPercent = computed(() => (props.product ? getDiscountPercent(props.product) : null))
 const isOutOfStock = computed(() => (props.product ? props.product.stockQuantity <= 0 : false))
+
+function selectImage(idx: number) {
+  if (productImages.value.length === 0) return
+  activeImageIdx.value =
+    (idx + productImages.value.length) % productImages.value.length
+}
 
 const directCardWhatsAppUrl = computed(() => {
   if (!props.product) return '#'
@@ -60,6 +76,7 @@ watch(
     if (current) {
       const maxStock = Math.max(1, current.stockQuantity || 1)
       quantity.value = Math.min(maxStock, Math.max(1, props.initialQuantity || 1))
+      activeImageIdx.value = 0
       await nextTick()
       if (panelRef.value && !prefersReducedMotion()) {
         modalCtx?.revert()
@@ -132,8 +149,51 @@ onUnmounted(() => {
         </button>
 
         <div class="modal-grid">
-          <div class="modal-media">
-            <img :src="product.image" :alt="product.title" class="modal-media__img" />
+          <div class="modal-media-col">
+            <div class="modal-media">
+              <img :src="activeImageUrl" :alt="product.title" class="modal-media__img" />
+
+              <template v-if="productImages.length > 1">
+                <button
+                  type="button"
+                  class="gallery-arrow gallery-arrow--prev"
+                  aria-label="Foto anterior"
+                  @click="selectImage(activeImageIdx - 1)"
+                >
+                  ‹
+                </button>
+                <button
+                  type="button"
+                  class="gallery-arrow gallery-arrow--next"
+                  aria-label="Siguiente foto"
+                  @click="selectImage(activeImageIdx + 1)"
+                >
+                  ›
+                </button>
+                <span class="gallery-counter tabular-nums">
+                  {{ activeImageIdx + 1 }} / {{ productImages.length }}
+                </span>
+              </template>
+            </div>
+
+            <div
+              v-if="productImages.length > 1"
+              class="modal-thumbs"
+              role="group"
+              aria-label="Galería de fotos del producto"
+            >
+              <button
+                v-for="(imgUrl, idx) in productImages"
+                :key="`${imgUrl}-${idx}`"
+                type="button"
+                class="modal-thumb"
+                :class="{ 'is-active': idx === activeImageIdx }"
+                :aria-label="`Ver foto ${idx + 1} de ${product.title}`"
+                @click="selectImage(idx)"
+              >
+                <img :src="imgUrl" :alt="`${product.title} miniatura ${idx + 1}`" />
+              </button>
+            </div>
           </div>
 
           <div class="modal-body">
@@ -232,7 +292,7 @@ onUnmounted(() => {
                     d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"
                   />
                 </svg>
-                <span>Enviar tarjeta por WhatsApp</span>
+                <span>Comprar solo este producto</span>
               </a>
             </div>
           </div>
@@ -246,7 +306,7 @@ onUnmounted(() => {
 .modal-overlay {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: 70;
   padding: 1rem;
   display: flex;
   align-items: center;
@@ -313,15 +373,98 @@ onUnmounted(() => {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
 }
 
+.modal-media-col {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-image);
+}
+
 .modal-media {
+  position: relative;
+  flex: 1;
   background: var(--bg-image);
   aspect-ratio: 1 / 1;
+  overflow: hidden;
 }
 
 .modal-media__img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.gallery-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid var(--border-subtle);
+  color: var(--color-5);
+  font-size: 1.4rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(74, 78, 105, 0.16);
+}
+
+.gallery-arrow:hover {
+  background: var(--color-3);
+}
+
+.gallery-arrow--prev {
+  left: 0.65rem;
+}
+
+.gallery-arrow--next {
+  right: 0.65rem;
+}
+
+.gallery-counter {
+  position: absolute;
+  bottom: 0.65rem;
+  right: 0.65rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: var(--radius-pill);
+  background: rgba(84, 40, 131, 0.78);
+  color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.modal-thumbs {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.65rem 0.75rem;
+  background: var(--color-2);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.modal-thumb {
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 2px solid transparent;
+  opacity: 0.7;
+  transition:
+    opacity 0.18s ease,
+    border-color 0.18s ease,
+    transform 0.15s ease;
+}
+
+.modal-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.modal-thumb.is-active {
+  border-color: var(--color-5);
+  opacity: 1;
 }
 
 .modal-body {

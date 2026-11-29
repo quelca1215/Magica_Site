@@ -1,6 +1,5 @@
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { PRODUCTS } from '@/data/products'
 import { getEffectivePrice, type CartItem, type Product } from '@/types/catalog'
 import {
   buildCardOnlyWhatsAppUrl,
@@ -8,52 +7,23 @@ import {
   resolveStoreWhatsAppPhone,
 } from '@/utils/whatsapp'
 
-const STORAGE_KEY = 'magica_catalog_cart_v1'
+const LEGACY_STORAGE_KEY = 'magica_catalog_cart_v1'
 
-interface StoredCartRow {
-  productId: string
-  quantity: number
-}
-
-function loadInitialItems(): CartItem[] {
+function clearLegacyCartCache() {
   if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
-    return []
+    return
   }
-
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (!raw) return []
-
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-
-    const productMap = new Map(PRODUCTS.map((p) => [p.id, p]))
-    const restored: CartItem[] = []
-
-    for (const entry of parsed) {
-      if (
-        typeof entry === 'object' &&
-        entry !== null &&
-        'productId' in entry &&
-        'quantity' in entry
-      ) {
-        const row = entry as StoredCartRow
-        const product = productMap.get(String(row.productId))
-        const qty = Number(row.quantity)
-        if (product && Number.isFinite(qty) && qty > 0) {
-          restored.push({ product, quantity: Math.floor(qty) })
-        }
-      }
-    }
-
-    return restored
+    window.localStorage.removeItem(LEGACY_STORAGE_KEY)
   } catch {
-    return []
+    // Ignore storage restrictions
   }
 }
 
 export const useCartStore = defineStore('cart', () => {
-  const items = ref<CartItem[]>(loadInitialItems())
+  clearLegacyCartCache()
+
+  const items = ref<CartItem[]>([])
   const isOpen = ref(false)
   const cardSenderItems = ref<CartItem[] | null>(null)
   const customerName = ref('')
@@ -62,25 +32,6 @@ export const useCartStore = defineStore('cart', () => {
   const lastAddedAt = ref(0)
 
   let toastTimer: ReturnType<typeof setTimeout> | undefined
-
-  watch(
-    items,
-    (currentItems) => {
-      if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
-        return
-      }
-      try {
-        const serialized: StoredCartRow[] = currentItems.map((item) => ({
-          productId: item.product.id,
-          quantity: item.quantity,
-        }))
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(serialized))
-      } catch {
-        // Ignore storage quota or private-mode restrictions
-      }
-    },
-    { deep: true },
-  )
 
   const totalItems = computed(() => items.value.reduce((sum, item) => sum + item.quantity, 0))
 
@@ -212,46 +163,13 @@ export const useCartStore = defineStore('cart', () => {
   }
 
   function rehydrateFromCatalog(liveProducts: Product[]) {
-    if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return
-    if (liveProducts.length === 0) return
+    if (liveProducts.length === 0 || items.value.length === 0) return
 
     const productMap = new Map(liveProducts.map((product) => [product.id, product]))
-    if (items.value.length > 0) {
-      items.value = items.value.map((entry) => {
-        const fresh = productMap.get(entry.product.id)
-        return fresh ? { product: fresh, quantity: entry.quantity } : entry
-      })
-      return
-    }
-
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY)
-      if (!raw) return
-      const parsed: unknown = JSON.parse(raw)
-      if (!Array.isArray(parsed)) return
-
-      const restored: CartItem[] = []
-      for (const entry of parsed) {
-        if (
-          typeof entry === 'object' &&
-          entry !== null &&
-          'productId' in entry &&
-          'quantity' in entry
-        ) {
-          const row = entry as StoredCartRow
-          const product = productMap.get(String(row.productId))
-          const qty = Number(row.quantity)
-          if (product && Number.isFinite(qty) && qty > 0) {
-            restored.push({ product, quantity: Math.floor(qty) })
-          }
-        }
-      }
-      if (restored.length > 0) {
-        items.value = restored
-      }
-    } catch {
-      // Ignore storage errors
-    }
+    items.value = items.value.map((entry) => {
+      const fresh = productMap.get(entry.product.id)
+      return fresh ? { product: fresh, quantity: entry.quantity } : entry
+    })
   }
 
   return {

@@ -1,9 +1,14 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { PRODUCTS } from '@/data/products'
 import { useCartStore } from '@/stores/cart'
 import CatalogView from '@/views/CatalogView.vue'
+
+vi.mock('@/lib/supabase', () => ({
+  isSupabaseConfigured: false,
+  supabase: null,
+}))
 
 describe('CatalogView', () => {
   beforeEach(() => {
@@ -70,5 +75,38 @@ describe('CatalogView', () => {
     expect(wrapper.find('.qty-stepper').exists()).toBe(true)
 
     wrapper.unmount()
+  })
+
+  it('opens SharedOrderModal with itemized quantities, unit prices, subtotals, and total from WhatsApp links', async () => {
+    const first = PRODUCTS[0]!
+    const second = PRODUCTS[2]!
+    window.history.replaceState(
+      {},
+      '',
+      `/pedido?items=${first.id}:2,${second.id}:1&cliente=Sof%C3%ADa`,
+    )
+
+    const pinia = createPinia()
+    setActivePinia(pinia)
+
+    const wrapper = mount(CatalogView, {
+      attachTo: document.body,
+      global: {
+        plugins: [pinia],
+      },
+    })
+
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    const dialogText = document.body.textContent ?? ''
+    expect(dialogText).toContain('Detalle del pedido')
+    expect(dialogText).toContain('Cliente: Sofía')
+    expect(dialogText).toContain(first.title)
+    expect(dialogText).toContain(second.title)
+    expect(dialogText).toContain('3 unidades')
+    expect(dialogText).toContain('Total a pagar')
+
+    wrapper.unmount()
+    window.history.replaceState({}, '', '/')
   })
 })

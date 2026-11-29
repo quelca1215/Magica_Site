@@ -12,7 +12,7 @@ export const storeConfig = {
    * Si queda vacío (''), se mostrará el monograma X SVG por defecto.
    */
   logoImageUrl: magicaLogo,
-  tagline: 'Diseño minimalista, detalles con esencia.',
+  tagline: 'Accesorios a tu alcance',
   /**
    * Código de país de WhatsApp (sin '+'). Bolivia = '591'.
    * Se añade automáticamente si `whatsappPhone` no lo incluye.
@@ -33,6 +33,7 @@ export const storeConfig = {
    * Si se deja vacío (''), se detecta automáticamente desde window.location.origin en producción.
    */
   siteUrl: 'https://magica-site.vercel.app',
-  currency: 'BOL',
+  currency: 'BOB',
+  currencySymbol: 'Bs.',
   locale: 'es-US',
 } as const

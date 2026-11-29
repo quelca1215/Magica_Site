@@ -47,6 +47,7 @@ interface CatalogProductViewRow {
   price: number | string
   stock_quantity: number
   image: string
+  images?: string[] | null
   badge: string | null
   featured: boolean
   active: boolean
@@ -87,6 +88,11 @@ function mapViewRowToProduct(row: CatalogProductViewRow): Product {
     row.is_on_sale && parsedOffer !== null && Number.isFinite(parsedOffer) && parsedOffer < regularPrice,
   )
 
+  const parsedImages = Array.isArray(row.images)
+    ? row.images.map((url) => String(url || '').trim()).filter(Boolean)
+    : []
+  const gallery = parsedImages.length > 0 ? parsedImages : [row.image]
+
   return {
     id: row.id,
     title: row.title,
@@ -104,7 +110,8 @@ function mapViewRowToProduct(row: CatalogProductViewRow): Product {
     offerLabel: isOnSale ? row.offer_label || 'Oferta' : null,
     discountPercent: isOnSale ? row.discount_percent : null,
     stockQuantity: Math.max(0, Number(row.stock_quantity) || 0),
-    image: row.image,
+    image: gallery[0] ?? row.image,
+    images: gallery,
     badge: row.badge || undefined,
     featured: Boolean(row.featured),
     active: row.active !== false,
@@ -342,6 +349,12 @@ export const useCatalogStore = defineStore('catalog', () => {
     if (!supabase) throw new Error('Supabase no está configurado.')
 
     const categoryId = product.categoryId || product.type
+    const gallery = Array.isArray(product.images)
+      ? product.images.map((url) => url.trim()).filter(Boolean)
+      : []
+    const primaryImage = gallery[0] || product.image.trim()
+    const normalizedGallery = gallery.length > 0 ? gallery : primaryImage ? [primaryImage] : []
+
     const row = {
       id: product.id,
       category_id: categoryId,
@@ -351,7 +364,7 @@ export const useCatalogStore = defineStore('catalog', () => {
       full_description: (product.fullDescription || product.shortDescription).trim(),
       price: Number(product.price) || 0,
       stock_quantity: Math.max(0, Math.floor(Number(product.stockQuantity) || 0)),
-      image: product.image.trim(),
+      image: primaryImage,
       badge: product.badge?.trim() || null,
       featured: Boolean(product.featured),
       active: product.active !== false,
@@ -363,6 +376,26 @@ export const useCatalogStore = defineStore('catalog', () => {
       .upsert(row, { onConflict: 'id' })
 
     if (productError) throw productError
+
+    // Sincronizar tabla 3FN product_images (hasta 3+ fotos ordenadas)
+    const { error: clearImgError } = await supabase
+      .from('product_images')
+      .delete()
+      .eq('product_id', product.id)
+
+    if (clearImgError && clearImgError.code !== '42P01') {
+      throw clearImgError
+    }
+
+    if (!clearImgError && normalizedGallery.length > 0) {
+      const imageRows = normalizedGallery.map((imageUrl, position) => ({
+        product_id: product.id,
+        image_url: imageUrl,
+        position,
+      }))
+      const { error: insertImgError } = await supabase.from('product_images').insert(imageRows)
+      if (insertImgError) throw insertImgError
+    }
 
     if (offer) {
       if (offer.enabled && typeof offer.offerPrice === 'number' && Number.isFinite(offer.offerPrice)) {

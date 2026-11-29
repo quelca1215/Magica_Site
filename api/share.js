@@ -15,7 +15,8 @@ const catalog = loadCatalog()
 
 const BRAND_NAME = 'MÁGICA'
 const BRAND_TAGLINE = 'Diseño minimalista, detalles con esencia.'
-const CURRENCY = 'BOL'
+const CURRENCY = 'BOB'
+const CURRENCY_SYMBOL = 'Bs.'
 const LOCALE = 'es-US'
 
 const CATEGORY_MAP = Object.fromEntries(
@@ -102,12 +103,11 @@ export function escapeHtml(value) {
 }
 
 function formatPrice(amount) {
-  return new Intl.NumberFormat(LOCALE, {
-    style: 'currency',
-    currency: CURRENCY,
+  const formattedNumber = new Intl.NumberFormat(LOCALE, {
     minimumFractionDigits: amount % 1 === 0 ? 0 : 2,
     maximumFractionDigits: 2,
   }).format(amount)
+  return `${CURRENCY_SYMBOL} ${formattedNumber}`
 }
 
 function getQueryParam(req, name) {
@@ -241,7 +241,9 @@ export default async function handler(req, res) {
   if (type === 'product') {
     const id = getQueryParam(req, 'id').trim()
     const qty = Math.max(1, Math.min(99, Math.floor(Number(getQueryParam(req, 'qty')) || 1)))
+    const customerName = getQueryParam(req, 'cliente').trim()
     const product = productMap[id]
+    const clienteSuffix = customerName ? `&cliente=${encodeURIComponent(customerName)}` : ''
 
     if (product) {
       const catName = product.categoryName || CATEGORY_MAP[product.type]?.label || 'Catálogo'
@@ -265,10 +267,10 @@ export default async function handler(req, res) {
         url: toAbsoluteUrl(origin, `/p/${encodeURIComponent(product.id)}${queryPart}`),
         type: 'product',
         priceAmount: product.price,
-        redirectUrl: `/?producto=${encodeURIComponent(product.id)}${qty > 1 ? `&qty=${qty}` : ''}`,
+        redirectUrl: `/?producto=${encodeURIComponent(product.id)}${qty > 1 ? `&qty=${qty}` : ''}${clienteSuffix}`,
       }
     } else if (!isCrawler && id) {
-      meta.redirectUrl = `/?producto=${encodeURIComponent(id)}${qty > 1 ? `&qty=${qty}` : ''}`
+      meta.redirectUrl = `/?producto=${encodeURIComponent(id)}${qty > 1 ? `&qty=${qty}` : ''}${clienteSuffix}`
     }
   } else if (type === 'order') {
     const rawItems = getQueryParam(req, 'items').trim()

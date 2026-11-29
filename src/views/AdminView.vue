@@ -8,9 +8,22 @@ import { storeConfig } from '@/config/store'
 import { resolveCategoryLabel } from '@/data/products'
 import { isSupabaseConfigured, supabase } from '@/lib/supabase'
 import { useCatalogStore } from '@/stores/catalog'
-import { getDiscountPercent, getEffectivePrice, type Product } from '@/types/catalog'
+import {
+  getDiscountPercent,
+  getEffectivePrice,
+  getProductImages,
+  type Product,
+} from '@/types/catalog'
 import { slugifyProductId, uploadProductImage } from '@/utils/imageUpload'
 import { formatPrice, normalizeText } from '@/utils/whatsapp'
+
+interface ImageSlotState {
+  existingUrl: string
+  file: File | null
+  previewUrl: string | null
+}
+
+const MAX_IMAGE_SLOTS = 3
 
 const router = useRouter()
 const catalog = useCatalogStore()
@@ -21,13 +34,15 @@ const isAuthLoading = ref(true)
 
 const activeTab = ref<'products' | 'categories'>('products')
 const adminSearch = ref('')
+const selectedAdminCategoryId = ref<string>('all')
+const selectedAdminSubcategoryId = ref<string>('all')
 const feedback = ref<{ type: 'success' | 'error'; text: string } | null>(null)
 
 const deletingProductId = ref<string | null>(null)
 const confirmingDeleteProductId = ref<string | null>(null)
 const updatingStockId = ref<string | null>(null)
 
-// Gestión de categorías y subcategorías
+// Categorías y subcategorías
 const newCategoryName = ref('')
 const newCategoryDesc = ref('')
 const isSavingCategory = ref(false)
@@ -39,8 +54,16 @@ const isFormOpen = ref(false)
 const isEditing = ref(false)
 const isSaving = ref(false)
 const isUploadingImage = ref(false)
-const selectedFile = ref<File | null>(null)
-const localPreviewUrl = ref<string | null>(null)
+
+function createEmptySlots(): ImageSlotState[] {
+  return Array.from({ length: MAX_IMAGE_SLOTS }, () => ({
+    existingUrl: '',
+    file: null,
+    previewUrl: null,
+  }))
+}
+
+const imageSlots = ref<ImageSlotState[]>(createEmptySlots())
 
 const form = reactive<{
   id: string
@@ -54,7 +77,6 @@ const form = reactive<{
   offerLabel: string
   shortDescription: string
   fullDescription: string
-  image: string
   badge: string
   featured: boolean
   active: boolean
@@ -70,7 +92,6 @@ const form = reactive<{
   offerLabel: 'Oferta',
   shortDescription: '',
   fullDescription: '',
-  image: '',
   badge: '',
   featured: false,
   active: true,
@@ -103,10 +124,54 @@ const liveDiscountPreview = computed(() => {
   return Math.round(((base - offer) / base) * 100)
 })
 
+watch(selectedAdminCategoryId, () => {
+  selectedAdminSubcategoryId.value = 'all'
+})
+
+watch(
+  () => catalog.adminCategories,
+  (cats) => {
+    if (
+      selectedAdminCategoryId.value !== 'all' &&
+      !cats.some((cat) => cat.id === selectedAdminCategoryId.value)
+    ) {
+      selectedAdminCategoryId.value = 'all'
+      selectedAdminSubcategoryId.value = 'all'
+    }
+  },
+)
+
+const adminFilterSubcategories = computed(() =>
+  selectedAdminCategoryId.value === 'all'
+    ? []
+    : catalog.getAdminSubcategoriesForCategory(selectedAdminCategoryId.value),
+)
+
+const hasActiveAdminFilters = computed(
+  () =>
+    selectedAdminCategoryId.value !== 'all' ||
+    selectedAdminSubcategoryId.value !== 'all' ||
+    adminSearch.value.trim().length > 0,
+)
+
 const filteredAdminProducts = computed(() => {
   const query = normalizeText(adminSearch.value)
-  if (!query) return catalog.adminProducts
   return catalog.adminProducts.filter((product) => {
+    if (
+      selectedAdminCategoryId.value !== 'all' &&
+      (product.categoryId || product.type) !== selectedAdminCategoryId.value
+    ) {
+      return false
+    }
+
+    if (
+      selectedAdminSubcategoryId.value !== 'all' &&
+      product.subcategoryId !== selectedAdminSubcategoryId.value
+    ) {
+      return false
+    }
+
+    if (!query) return true
     const cat = resolveCategoryLabel(product, catalog.adminCategories)
     const sub = product.subcategoryName ?? ''
     return normalizeText(`${product.title} ${product.shortDescription} ${cat} ${sub}`).includes(
@@ -115,14 +180,18 @@ const filteredAdminProducts = computed(() => {
   })
 })
 
-const offersCount = computed(() => catalog.adminProducts.filter((entry) => entry.isOnSale).length)
-const outOfStockCount = computed(
-  () => catalog.adminProducts.filter((entry) => entry.stockQuantity <= 0).length,
-)
-const currentImagePreview = computed(() => localPreviewUrl.value || form.image)
-
 function countProductsInCategory(categoryId: string): number {
   return catalog.adminProducts.filter((p) => (p.categoryId || p.type) === categoryId).length
+}
+
+function countProductsInSubcategory(subcategoryId: string): number {
+  return catalog.adminProducts.filter((p) => p.subcategoryId === subcategoryId).length
+}
+
+function resetAdminProductFilters() {
+  selectedAdminCategoryId.value = 'all'
+  selectedAdminSubcategoryId.value = 'all'
+  adminSearch.value = ''
 }
 
 function showFeedback(type: 'success' | 'error', text: string) {
@@ -133,12 +202,43 @@ function showFeedback(type: 'success' | 'error', text: string) {
   }, 5500)
 }
 
-function clearLocalPreview() {
-  if (localPreviewUrl.value && typeof URL !== 'undefined') {
-    URL.revokeObjectURL(localPreviewUrl.value)
+function revokeAllSlotPreviews() {
+  if (typeof URL === 'undefined') return
+  for (const slot of imageSlots.value) {
+    if (slot.previewUrl) {
+      URL.revokeObjectURL(slot.previewUrl)
+    }
   }
-  localPreviewUrl.value = null
-  selectedFile.value = null
+}
+
+function getSlotDisplayUrl(slot: ImageSlotState): string {
+  return slot.previewUrl || slot.existingUrl
+}
+
+function onSlotFileSelected(slotIndex: number, event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  const slot = imageSlots.value[slotIndex]
+  if (!file || !slot) return
+
+  if (slot.previewUrl && typeof URL !== 'undefined') {
+    URL.revokeObjectURL(slot.previewUrl)
+  }
+
+  slot.file = file
+  slot.previewUrl = typeof URL !== 'undefined' ? URL.createObjectURL(file) : null
+  input.value = ''
+}
+
+function clearImageSlot(slotIndex: number) {
+  const slot = imageSlots.value[slotIndex]
+  if (!slot) return
+  if (slot.previewUrl && typeof URL !== 'undefined') {
+    URL.revokeObjectURL(slot.previewUrl)
+  }
+  slot.existingUrl = ''
+  slot.file = null
+  slot.previewUrl = null
 }
 
 function openCreateModal() {
@@ -148,12 +248,17 @@ function openCreateModal() {
     return
   }
 
-  clearLocalPreview()
+  revokeAllSlotPreviews()
+  imageSlots.value = createEmptySlots()
   isEditing.value = false
   form.id = ''
   form.title = ''
-  form.categoryId = catalog.adminCategories[0]?.id ?? ''
-  form.subcategoryId = ''
+  form.categoryId =
+    selectedAdminCategoryId.value !== 'all'
+      ? selectedAdminCategoryId.value
+      : (catalog.adminCategories[0]?.id ?? '')
+  form.subcategoryId =
+    selectedAdminSubcategoryId.value !== 'all' ? selectedAdminSubcategoryId.value : ''
   form.price = ''
   form.stockQuantity = 1
   form.isOnSale = false
@@ -161,7 +266,6 @@ function openCreateModal() {
   form.offerLabel = 'Oferta'
   form.shortDescription = ''
   form.fullDescription = ''
-  form.image = ''
   form.badge = ''
   form.featured = false
   form.active = true
@@ -169,7 +273,14 @@ function openCreateModal() {
 }
 
 function openEditModal(product: Product) {
-  clearLocalPreview()
+  revokeAllSlotPreviews()
+  const existingGallery = getProductImages(product)
+  imageSlots.value = Array.from({ length: MAX_IMAGE_SLOTS }, (_, index) => ({
+    existingUrl: existingGallery[index] ?? '',
+    file: null,
+    previewUrl: null,
+  }))
+
   isEditing.value = true
   form.id = product.id
   form.title = product.title
@@ -182,7 +293,6 @@ function openEditModal(product: Product) {
   form.offerLabel = product.offerLabel || 'Oferta'
   form.shortDescription = product.shortDescription
   form.fullDescription = product.fullDescription
-  form.image = product.image
   form.badge = product.badge ?? ''
   form.featured = Boolean(product.featured)
   form.active = product.active !== false
@@ -190,20 +300,9 @@ function openEditModal(product: Product) {
 }
 
 function closeFormModal() {
-  clearLocalPreview()
+  revokeAllSlotPreviews()
+  imageSlots.value = createEmptySlots()
   isFormOpen.value = false
-}
-
-function onFileSelected(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (!file) return
-
-  clearLocalPreview()
-  selectedFile.value = file
-  if (typeof URL !== 'undefined') {
-    localPreviewUrl.value = URL.createObjectURL(file)
-  }
 }
 
 async function handleLogout() {
@@ -267,10 +366,7 @@ async function handleCreateSubcategory(categoryId: string) {
 async function handleDeleteSubcategory(subcategoryId: string, name: string) {
   try {
     await catalog.deleteSubcategory(subcategoryId)
-    showFeedback(
-      'success',
-      `Subcategoría "${name}" eliminada (sus productos permanecen en la categoría padre).`,
-    )
+    showFeedback('success', `Subcategoría "${name}" eliminada.`)
   } catch (error) {
     showFeedback('error', error instanceof Error ? error.message : 'No se pudo eliminar.')
   }
@@ -284,6 +380,7 @@ async function handleSaveProduct() {
   const numericStock = Math.max(0, Math.floor(Number(form.stockQuantity) || 0))
   const numericOffer = form.isOnSale ? Number(form.offerPrice) : null
   const shortDesc = form.shortDescription.trim()
+  const hasAnyImage = imageSlots.value.some((slot) => Boolean(slot.file || slot.existingUrl.trim()))
 
   if (!form.categoryId) {
     showFeedback('error', 'Selecciona una categoría.')
@@ -299,7 +396,10 @@ async function handleSaveProduct() {
   }
   if (
     form.isOnSale &&
-    (numericOffer === null || !Number.isFinite(numericOffer) || numericOffer < 0 || numericOffer >= numericPrice)
+    (numericOffer === null ||
+      !Number.isFinite(numericOffer) ||
+      numericOffer < 0 ||
+      numericOffer >= numericPrice)
   ) {
     showFeedback('error', 'El precio de oferta debe ser menor que el precio regular.')
     return
@@ -308,8 +408,8 @@ async function handleSaveProduct() {
     showFeedback('error', 'Ingresa una descripción breve del producto.')
     return
   }
-  if (!selectedFile.value && !form.image.trim()) {
-    showFeedback('error', 'Selecciona una foto del producto desde tu galería o cámara.')
+  if (!hasAnyImage) {
+    showFeedback('error', 'Sube al menos 1 foto del producto.')
     return
   }
 
@@ -323,14 +423,29 @@ async function handleSaveProduct() {
           return exists ? `${base}-${Date.now().toString().slice(-4)}` : base
         })()
 
-    let finalImageUrl = form.image.trim()
-    if (selectedFile.value) {
+    const hasPendingUploads = imageSlots.value.some((slot) => Boolean(slot.file))
+    if (hasPendingUploads) {
       isUploadingImage.value = true
-      try {
-        finalImageUrl = await uploadProductImage(selectedFile.value, productId)
-      } finally {
-        isUploadingImage.value = false
-      }
+    }
+
+    let resolvedGallery: string[] = []
+    try {
+      const resolvedSlots = await Promise.all(
+        imageSlots.value.map(async (slot, idx) => {
+          if (slot.file) {
+            return uploadProductImage(slot.file, `${productId}-${idx + 1}`)
+          }
+          return slot.existingUrl.trim()
+        }),
+      )
+      resolvedGallery = resolvedSlots.filter(Boolean)
+    } finally {
+      isUploadingImage.value = false
+    }
+
+    const primaryImage = resolvedGallery[0] ?? ''
+    if (!primaryImage) {
+      throw new Error('Debes incluir al menos una imagen válida.')
     }
 
     await catalog.saveProduct(
@@ -344,7 +459,8 @@ async function handleSaveProduct() {
         stockQuantity: numericStock,
         shortDescription: shortDesc,
         fullDescription: form.fullDescription.trim() || shortDesc,
-        image: finalImageUrl,
+        image: primaryImage,
+        images: resolvedGallery,
         badge: form.badge.trim() || undefined,
         featured: form.featured,
         active: form.active,
@@ -390,7 +506,9 @@ async function handleToggleActive(product: Product) {
     await catalog.toggleProductActive(product)
     showFeedback(
       'success',
-      product.active === false ? `"${product.title}" visible en tienda.` : `"${product.title}" ocultado.`,
+      product.active === false
+        ? `"${product.title}" visible en tienda.`
+        : `"${product.title}" ocultado.`,
     )
   } catch (error) {
     showFeedback('error', error instanceof Error ? error.message : 'Error al actualizar estado.')
@@ -447,7 +565,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  clearLocalPreview()
+  revokeAllSlotPreviews()
   if (feedbackTimer) clearTimeout(feedbackTimer)
   authUnsubscribe?.()
 })
@@ -455,100 +573,95 @@ onUnmounted(() => {
 
 <template>
   <section class="admin-page">
-    <!-- Barra superior exclusiva del Administrador (sin búsqueda, chat ni carrito de tienda) -->
-    <header v-if="session" class="admin-topbar">
-      <div class="container admin-topbar__inner">
-        <div class="admin-topbar__brand">
+    <div class="admin-ambient admin-ambient--pink" aria-hidden="true"></div>
+    <div class="admin-ambient admin-ambient--lavender" aria-hidden="true"></div>
+
+    <div class="container admin-shell">
+      <!-- Encabezado minimalista: solo logo + título de la marca a la izquierda y Salir a la derecha -->
+      <header v-if="session" class="admin-header">
+        <RouterLink to="/" class="admin-brand" title="Ir al catálogo público">
           <BrandLogo size="sm" />
-          <div>
-            <strong class="admin-topbar__name">{{ storeConfig.brandName }} · Admin</strong>
-            <span class="admin-topbar__email">{{ session.user.email }}</span>
-          </div>
-        </div>
+          <span class="admin-brand__name">{{ storeConfig.brandName }}</span>
+        </RouterLink>
 
-        <div class="admin-topbar__actions">
-          <RouterLink to="/" class="admin-btn-secondary">Ver tienda</RouterLink>
-          <button type="button" class="admin-btn-ghost" @click="handleLogout">Cerrar sesión</button>
-        </div>
-      </div>
-    </header>
+        <button type="button" class="admin-logout-btn" @click="handleLogout">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+            <polyline points="16 17 21 12 16 7" />
+            <line x1="21" x2="9" y1="12" y2="12" />
+          </svg>
+          <span>Salir</span>
+        </button>
+      </header>
 
-    <div class="container admin-container">
       <!-- Caso 1: Supabase no configurado -->
-      <div v-if="!isSupabaseConfigured" class="admin-card admin-setup">
+      <div v-if="!isSupabaseConfigured" class="surface-card admin-setup">
         <BrandLogo size="sm" />
-        <span class="admin-eyebrow">Configuración pendiente</span>
-        <h1 class="admin-heading">Conecta tu base de datos Supabase (3FN)</h1>
-        <p class="admin-subtitle">
-          Agrega tus claves en <code>.env.local</code> y en Vercel, y ejecuta el script
-          <code>supabase/schema.sql</code> en el SQL Editor de Supabase:
+        <span class="pill-eyebrow">Configuración pendiente</span>
+        <h1 class="page-title">Conecta Supabase</h1>
+        <p class="page-subtitle">
+          Agrega <code>VITE_SUPABASE_URL</code> y <code>VITE_SUPABASE_ANON_KEY</code> en Vercel y
+          ejecuta <code>supabase/schema.sql</code>.
         </p>
-        <pre class="admin-code">VITE_SUPABASE_URL=https://tu-proyecto.supabase.co
-VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
-        <RouterLink to="/" class="admin-btn-primary">Volver al catálogo</RouterLink>
+        <RouterLink to="/" class="btn-primary">Volver al catálogo</RouterLink>
       </div>
 
-      <!-- Caso 2: Cargando o redirigiendo a /login -->
-      <div v-else-if="isAuthLoading || !session" class="admin-card admin-center">
+      <!-- Caso 2: Verificando sesión -->
+      <div v-else-if="isAuthLoading || !session" class="surface-card admin-center">
         <div class="admin-spinner" aria-hidden="true"></div>
-        <p>Verificando sesión...</p>
+        <p class="page-subtitle">Verificando acceso...</p>
       </div>
 
-      <!-- Caso 3: Dashboard exclusivo de administración -->
-      <div v-else class="admin-dashboard">
-        <div class="dashboard-header">
+      <!-- Caso 3: Panel de gestión -->
+      <div v-else class="admin-workspace">
+        <div class="workspace-head">
           <div>
-            <span class="admin-eyebrow">Gestión de Inventario</span>
-            <h1 class="admin-heading">Panel de {{ storeConfig.brandName }}</h1>
+            <span class="pill-eyebrow">Panel de Inventario</span>
+            <h1 class="page-title">
+              {{ activeTab === 'products' ? 'Tus Productos' : 'Categorías y Subcategorías' }}
+            </h1>
           </div>
-        </div>
 
-        <div class="stats-grid">
-          <div class="stat-box">
-            <span class="stat-box__label">Categorías</span>
-            <strong class="stat-box__value tabular-nums">{{ catalog.adminCategories.length }}</strong>
+          <div class="segmented-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              class="segmented-tab"
+              :class="{ 'is-active': activeTab === 'products' }"
+              :aria-selected="activeTab === 'products'"
+              @click="activeTab = 'products'"
+            >
+              Productos
+              <span class="tab-count tabular-nums">{{ catalog.adminProducts.length }}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="segmented-tab"
+              :class="{ 'is-active': activeTab === 'categories' }"
+              :aria-selected="activeTab === 'categories'"
+              @click="activeTab = 'categories'"
+            >
+              Categorías
+              <span class="tab-count tabular-nums">{{ catalog.adminCategories.length }}</span>
+            </button>
           </div>
-          <div class="stat-box">
-            <span class="stat-box__label">Productos</span>
-            <strong class="stat-box__value tabular-nums">{{ catalog.adminProducts.length }}</strong>
-          </div>
-          <div class="stat-box">
-            <span class="stat-box__label">En oferta</span>
-            <strong class="stat-box__value tabular-nums">{{ offersCount }}</strong>
-          </div>
-          <div class="stat-box">
-            <span class="stat-box__label">Agotados</span>
-            <strong class="stat-box__value tabular-nums">{{ outOfStockCount }}</strong>
-          </div>
-        </div>
-
-        <div class="admin-tabs" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            class="admin-tab"
-            :class="{ 'is-active': activeTab === 'products' }"
-            :aria-selected="activeTab === 'products'"
-            @click="activeTab = 'products'"
-          >
-            Productos ({{ catalog.adminProducts.length }})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="admin-tab"
-            :class="{ 'is-active': activeTab === 'categories' }"
-            :aria-selected="activeTab === 'categories'"
-            @click="activeTab = 'categories'"
-          >
-            Categorías y Subcategorías ({{ catalog.adminCategories.length }})
-          </button>
         </div>
 
         <div
           v-if="feedback"
-          class="admin-alert"
-          :class="feedback.type === 'error' ? 'admin-alert--error' : 'admin-alert--success'"
+          class="toast-banner"
+          :class="feedback.type === 'error' ? 'toast-banner--error' : 'toast-banner--success'"
           role="status"
           aria-live="polite"
         >
@@ -557,95 +670,222 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
 
         <!-- TAB 1: PRODUCTOS -->
         <template v-if="activeTab === 'products'">
-          <div class="toolbar">
-            <input
-              v-model="adminSearch"
-              type="search"
-              placeholder="Buscar producto, categoría o subcategoría..."
-              class="toolbar__search"
-            />
+          <div class="action-bar">
+            <div class="search-box">
+              <svg
+                class="search-box__icon"
+                width="17"
+                height="17"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+              <input
+                v-model="adminSearch"
+                type="search"
+                placeholder="Buscar producto, categoría o subcategoría..."
+                class="search-box__input"
+              />
+            </div>
 
-            <button type="button" class="admin-btn-primary toolbar__add" @click="openCreateModal">
-              + Nuevo producto
+            <button type="button" class="btn-primary action-bar__cta" @click="openCreateModal">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.4"
+                stroke-linecap="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v14" />
+                <path d="M5 12h14" />
+              </svg>
+              <span>Nuevo producto</span>
             </button>
           </div>
 
-          <div v-if="catalog.isAdminLoading" class="admin-card admin-center">
-            <div class="admin-spinner" aria-hidden="true"></div>
-            <p>Cargando inventario...</p>
-          </div>
+          <div
+            v-if="catalog.adminCategories.length > 0 && !catalog.isAdminLoading"
+            class="admin-filter-strip"
+            aria-label="Filtrar productos por categoría"
+          >
+            <div class="admin-filter-row" role="tablist" aria-label="Categorías">
+              <button
+                type="button"
+                role="tab"
+                class="admin-filter-chip"
+                :class="{ 'is-active': selectedAdminCategoryId === 'all' }"
+                :aria-selected="selectedAdminCategoryId === 'all'"
+                @click="selectedAdminCategoryId = 'all'"
+              >
+                <span>Todas</span>
+                <span class="admin-filter-chip__count tabular-nums">
+                  {{ catalog.adminProducts.length }}
+                </span>
+              </button>
 
-          <div v-else-if="catalog.adminCategories.length === 0" class="admin-card admin-empty">
-            <h2>Aún no creaste ninguna categoría</h2>
-            <p class="admin-subtitle">
-              Tu tienda comienza completamente limpia sin categorías fijas. Crea primero tus propias
-              categorías (ej. <strong>Tenis</strong>, <strong>Calzado</strong>,
-              <strong>Accesorios</strong>) y subcategorías solo si las necesitas.
-            </p>
-            <button
-              type="button"
-              class="admin-btn-primary"
-              @click="activeTab = 'categories'"
+              <button
+                v-for="cat in catalog.adminCategories"
+                :key="cat.id"
+                type="button"
+                role="tab"
+                class="admin-filter-chip"
+                :class="{ 'is-active': selectedAdminCategoryId === cat.id }"
+                :aria-selected="selectedAdminCategoryId === cat.id"
+                @click="selectedAdminCategoryId = cat.id"
+              >
+                <span>{{ cat.label }}</span>
+                <span class="admin-filter-chip__count tabular-nums">
+                  {{ countProductsInCategory(cat.id) }}
+                </span>
+              </button>
+            </div>
+
+            <div
+              v-if="adminFilterSubcategories.length > 0"
+              class="admin-filter-row admin-filter-row--sub"
+              role="tablist"
+              aria-label="Subcategorías"
             >
-              Crear mi primera categoría →
+              <button
+                type="button"
+                role="tab"
+                class="admin-filter-chip admin-filter-chip--sub"
+                :class="{ 'is-active': selectedAdminSubcategoryId === 'all' }"
+                :aria-selected="selectedAdminSubcategoryId === 'all'"
+                @click="selectedAdminSubcategoryId = 'all'"
+              >
+                <span>Todas las subcategorías</span>
+              </button>
+
+              <button
+                v-for="sub in adminFilterSubcategories"
+                :key="sub.id"
+                type="button"
+                role="tab"
+                class="admin-filter-chip admin-filter-chip--sub"
+                :class="{ 'is-active': selectedAdminSubcategoryId === sub.id }"
+                :aria-selected="selectedAdminSubcategoryId === sub.id"
+                @click="selectedAdminSubcategoryId = sub.id"
+              >
+                <span>{{ sub.label }}</span>
+                <span class="admin-filter-chip__count tabular-nums">
+                  {{ countProductsInSubcategory(sub.id) }}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="catalog.isAdminLoading" class="surface-card admin-center">
+            <div class="admin-spinner" aria-hidden="true"></div>
+            <p class="page-subtitle">Cargando inventario...</p>
+          </div>
+
+          <div v-else-if="catalog.adminCategories.length === 0" class="surface-card empty-box">
+            <div class="empty-box__icon" aria-hidden="true">✦</div>
+            <h2 class="empty-box__title">Empieza creando tus categorías</h2>
+            <p class="page-subtitle">
+              No hay categorías predefinidas. Crea primero tus propias secciones (por ejemplo
+              <strong>Tenis</strong>, <strong>Accesorios</strong> o <strong>Skincare</strong>) y
+              agrega subcategorías solo si las necesitas.
+            </p>
+            <button type="button" class="btn-primary" @click="activeTab = 'categories'">
+              Crear mi primera categoría
             </button>
           </div>
 
-          <div v-else-if="catalog.adminProducts.length === 0" class="admin-card admin-empty">
-            <h2>Ya tienes categorías listas</h2>
-            <p class="admin-subtitle">
-              Agrega tu primer producto subiendo la foto directo desde tu galería o cámara.
+          <div v-else-if="catalog.adminProducts.length === 0" class="surface-card empty-box">
+            <div class="empty-box__icon" aria-hidden="true">📷</div>
+            <h2 class="empty-box__title">Aún no hay productos publicados</h2>
+            <p class="page-subtitle">
+              Sube hasta 3 fotos por producto directo desde tu galería o cámara.
             </p>
-            <button type="button" class="admin-btn-primary" @click="openCreateModal">
+            <button type="button" class="btn-primary" @click="openCreateModal">
               + Agregar primer producto
             </button>
+          </div>
+
+          <div v-else-if="filteredAdminProducts.length === 0" class="surface-card empty-box">
+            <div class="empty-box__icon" aria-hidden="true">🔎</div>
+            <h2 class="empty-box__title">Sin productos en este filtro</h2>
+            <p class="page-subtitle">
+              No hay productos que coincidan con la categoría o búsqueda seleccionada.
+            </p>
+            <div class="empty-box__actions">
+              <button
+                v-if="hasActiveAdminFilters"
+                type="button"
+                class="btn-outline"
+                @click="resetAdminProductFilters"
+              >
+                Ver todos
+              </button>
+              <button type="button" class="btn-primary" @click="openCreateModal">
+                + Nuevo producto aquí
+              </button>
+            </div>
           </div>
 
           <div v-else class="inventory-list">
             <article
               v-for="product in filteredAdminProducts"
               :key="product.id"
-              class="inv-item"
-              :class="{ 'is-hidden-product': product.active === false }"
+              class="product-row"
+              :class="{ 'is-hidden': product.active === false }"
             >
-              <img :src="product.image" :alt="product.title" class="inv-item__img" />
+              <div class="product-row__thumb-wrap">
+                <img :src="product.image" :alt="product.title" class="product-row__thumb" />
+                <span
+                  v-if="getProductImages(product).length > 1"
+                  class="thumb-count tabular-nums"
+                  :title="`${getProductImages(product).length} imágenes`"
+                >
+                  {{ getProductImages(product).length }} fotos
+                </span>
+              </div>
 
-              <div class="inv-item__body">
-                <div class="inv-item__badges">
-                  <span class="chip">
+              <div class="product-row__info">
+                <div class="product-row__tags">
+                  <span class="tag">
                     {{ resolveCategoryLabel(product, catalog.adminCategories) }}
                   </span>
-                  <span v-if="product.subcategoryName" class="chip chip--sub">
+                  <span v-if="product.subcategoryName" class="tag tag--sub">
                     {{ product.subcategoryName }}
                   </span>
-                  <span v-if="product.isOnSale" class="chip chip--offer">
+                  <span v-if="product.isOnSale" class="tag tag--offer">
                     {{
                       getDiscountPercent(product)
-                        ? `-${getDiscountPercent(product)}% Oferta`
+                        ? `-${getDiscountPercent(product)}%`
                         : 'Oferta'
                     }}
                   </span>
-                  <span v-if="product.active === false" class="chip chip--hidden">Oculto</span>
+                  <span v-if="product.active === false" class="tag tag--muted">Oculto</span>
                 </div>
 
-                <h3 class="inv-item__title">{{ product.title }}</h3>
+                <h3 class="product-row__title">{{ product.title }}</h3>
 
-                <div class="inv-item__price-row">
-                  <span v-if="product.isOnSale" class="inv-item__old-price tabular-nums">
+                <div class="product-row__pricing">
+                  <span v-if="product.isOnSale" class="price-old tabular-nums">
                     {{ formatPrice(product.price) }}
                   </span>
-                  <strong
-                    class="inv-item__price tabular-nums"
-                    :class="{ 'is-offer': product.isOnSale }"
-                  >
+                  <strong class="price-current tabular-nums" :class="{ 'is-offer': product.isOnSale }">
                     {{ formatPrice(getEffectivePrice(product)) }}
                   </strong>
                 </div>
               </div>
 
-              <div class="inv-item__right">
-                <div class="stock-control" :aria-label="`Stock de ${product.title}`">
-                  <span class="stock-control__label">Stock</span>
+              <div class="product-row__controls">
+                <div class="stock-widget" :aria-label="`Stock de ${product.title}`">
+                  <span class="stock-widget__label">Stock</span>
                   <div class="stock-stepper">
                     <button
                       type="button"
@@ -674,24 +914,24 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
                   </div>
                 </div>
 
-                <div class="inv-item__actions">
-                  <button type="button" class="action-pill" @click="openEditModal(product)">
+                <div class="row-actions">
+                  <button type="button" class="chip-btn" @click="openEditModal(product)">
                     Editar
                   </button>
-                  <button type="button" class="action-pill" @click="handleToggleActive(product)">
+                  <button type="button" class="chip-btn" @click="handleToggleActive(product)">
                     {{ product.active === false ? 'Mostrar' : 'Ocultar' }}
                   </button>
                   <button
                     type="button"
-                    class="action-pill action-pill--danger"
+                    class="chip-btn chip-btn--danger"
                     :disabled="deletingProductId === product.id"
                     @click="handleDeleteProduct(product)"
                   >
                     {{
                       deletingProductId === product.id
-                        ? 'Borrando...'
+                        ? '...'
                         : confirmingDeleteProductId === product.id
-                          ? '¿Confirmar?'
+                          ? '¿Seguro?'
                           : 'Eliminar'
                     }}
                   </button>
@@ -703,45 +943,46 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
 
         <!-- TAB 2: CATEGORÍAS Y SUBCATEGORÍAS -->
         <template v-else>
-          <form class="admin-card cat-creator" @submit.prevent="handleCreateCategory">
-            <h2 class="cat-creator__title">Crear nueva categoría</h2>
-            <p class="admin-subtitle">
-              Ejemplo: si vendes calzado puedes crear <strong>Tenis</strong> y luego agregar
-              subcategorías opcionales como <em>Correr</em>, <em>Paseo</em>, <em>Vestir</em> o por
-              marcas.
-            </p>
-            <div class="cat-creator__row">
+          <form class="surface-card cat-creator" @submit.prevent="handleCreateCategory">
+            <div>
+              <h2 class="section-subtitle">Nueva categoría</h2>
+              <p class="page-subtitle">
+                Crea las secciones de tu tienda y agrega subcategorías solo en las que necesites
+                mayor detalle.
+              </p>
+            </div>
+            <div class="cat-creator__fields">
               <input
                 v-model="newCategoryName"
                 type="text"
                 required
-                placeholder="Nombre de la categoría (ej. Tenis)"
+                placeholder="Nombre (ej. Tenis, Vestidos, Velas...)"
                 class="field__input"
               />
               <input
                 v-model="newCategoryDesc"
                 type="text"
-                placeholder="Descripción corta (opcional)"
+                placeholder="Descripción breve (opcional)"
                 class="field__input"
               />
-              <button type="submit" class="admin-btn-primary" :disabled="isSavingCategory">
-                {{ isSavingCategory ? 'Creando...' : '+ Crear categoría' }}
+              <button type="submit" class="btn-primary" :disabled="isSavingCategory">
+                {{ isSavingCategory ? 'Creando...' : '+ Crear' }}
               </button>
             </div>
           </form>
 
-          <div v-if="catalog.adminCategories.length === 0" class="admin-card admin-empty">
-            <p class="admin-subtitle">Todavía no hay categorías registradas en Supabase.</p>
+          <div v-if="catalog.adminCategories.length === 0" class="surface-card empty-box">
+            <p class="page-subtitle">Todavía no creaste ninguna categoría.</p>
           </div>
 
-          <div v-else class="cat-list">
-            <article v-for="cat in catalog.adminCategories" :key="cat.id" class="admin-card cat-card">
-              <div class="cat-card__top">
+          <div v-else class="cat-grid">
+            <article v-for="cat in catalog.adminCategories" :key="cat.id" class="surface-card cat-card">
+              <div class="cat-card__head">
                 <div>
                   <h3 class="cat-card__name">
                     {{ cat.label }}
                     <span class="cat-card__count tabular-nums">
-                      ({{ countProductsInCategory(cat.id) }} productos)
+                      · {{ countProductsInCategory(cat.id) }}
                     </span>
                   </h3>
                   <p v-if="cat.description" class="cat-card__desc">{{ cat.description }}</p>
@@ -749,57 +990,56 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
 
                 <button
                   type="button"
-                  class="action-pill action-pill--danger"
+                  class="chip-btn chip-btn--danger"
                   @click="handleDeleteCategory(cat.id, cat.label)"
                 >
-                  Eliminar categoría
+                  Eliminar
                 </button>
               </div>
 
-              <div class="subcat-section">
-                <span class="subcat-section__label">Subcategorías (opcionales):</span>
+              <div class="subcat-block">
+                <span class="subcat-block__label">Subcategorías opcionales</span>
 
                 <div
                   v-if="catalog.getAdminSubcategoriesForCategory(cat.id).length > 0"
-                  class="subcat-pills"
+                  class="subcat-list"
                 >
                   <span
                     v-for="sub in catalog.getAdminSubcategoriesForCategory(cat.id)"
                     :key="sub.id"
-                    class="subcat-tag"
+                    class="subcat-pill"
                   >
                     <span>{{ sub.label }}</span>
                     <button
                       type="button"
-                      class="subcat-tag__remove"
-                      :aria-label="`Eliminar subcategoría ${sub.label}`"
+                      class="subcat-pill__del"
+                      :aria-label="`Quitar subcategoría ${sub.label}`"
                       @click="handleDeleteSubcategory(sub.id, sub.label)"
                     >
                       ×
                     </button>
                   </span>
                 </div>
-                <p v-else class="subcat-empty">
-                  Sin subcategorías — todos los productos de "{{ cat.label }}" se muestran de forma
-                  directa.
+                <p v-else class="subcat-hint">
+                  Sin subcategorías — los productos pertenecen directamente a {{ cat.label }}.
                 </p>
 
                 <form
-                  class="subcat-add-form"
+                  class="subcat-form"
                   @submit.prevent="handleCreateSubcategory(cat.id)"
                 >
                   <input
                     v-model="newSubcategoryByCat[cat.id]"
                     type="text"
-                    placeholder="Agregar subcategoría (ej. Correr, Paseo, Nike...)"
-                    class="field__input subcat-add-form__input"
+                    placeholder="Añadir subcategoría (ej. Correr, Paseo, Nike...)"
+                    class="field__input subcat-form__input"
                   />
                   <button
                     type="submit"
-                    class="admin-btn-secondary"
+                    class="btn-secondary"
                     :disabled="savingSubForCatId === cat.id"
                   >
-                    {{ savingSubForCatId === cat.id ? 'Guardando...' : '+ Añadir' }}
+                    {{ savingSubForCatId === cat.id ? '...' : '+ Añadir' }}
                   </button>
                 </form>
               </div>
@@ -809,24 +1049,27 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
       </div>
     </div>
 
-    <!-- Modal Crear / Editar Producto -->
+    <!-- Modal Crear / Editar Producto con Galería de 3 Imágenes -->
     <Teleport to="body">
       <div
         v-if="isFormOpen"
-        class="form-overlay"
+        class="modal-backdrop"
         role="dialog"
         aria-modal="true"
         aria-labelledby="product-form-title"
         @click.self="closeFormModal"
       >
-        <div class="form-modal">
-          <header class="form-modal__header">
-            <h2 id="product-form-title" class="form-modal__title">
-              {{ isEditing ? 'Editar producto' : 'Nuevo producto' }}
-            </h2>
+        <div class="editor-modal">
+          <header class="editor-modal__head">
+            <div>
+              <span class="pill-eyebrow">{{ isEditing ? 'Editar artículo' : 'Nuevo artículo' }}</span>
+              <h2 id="product-form-title" class="editor-modal__title">
+                {{ isEditing ? form.title || 'Editar producto' : 'Publicar en catálogo' }}
+              </h2>
+            </div>
             <button
               type="button"
-              class="form-modal__close"
+              class="editor-modal__close"
               aria-label="Cerrar formulario"
               @click="closeFormModal"
             >
@@ -834,29 +1077,66 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
             </button>
           </header>
 
-          <form id="admin-product-form" class="form-modal__body" @submit.prevent="handleSaveProduct">
-            <div class="photo-uploader">
-              <label for="product-photo-input" class="photo-uploader__box">
-                <img
-                  v-if="currentImagePreview"
-                  :src="currentImagePreview"
-                  alt="Vista previa del producto"
-                  class="photo-uploader__preview"
-                />
-                <div v-else class="photo-uploader__placeholder">
-                  <span class="photo-uploader__icon" aria-hidden="true">📷</span>
-                  <strong>Toca para elegir o tomar foto</strong>
-                  <span>Se optimiza automáticamente para tu tienda y WhatsApp</span>
+          <form
+            id="admin-product-form"
+            class="editor-modal__body"
+            @submit.prevent="handleSaveProduct"
+          >
+            <!-- Galería editable de 3 imágenes -->
+            <div class="gallery-section">
+              <div class="gallery-section__head">
+                <span class="field__label">Fotos del producto (hasta 3 imágenes) *</span>
+                <span class="gallery-section__hint">Toca cualquier cuadro para subir o cambiar</span>
+              </div>
+
+              <div class="gallery-slots">
+                <div
+                  v-for="(slot, idx) in imageSlots"
+                  :key="idx"
+                  class="photo-slot"
+                  :class="{ 'photo-slot--primary': idx === 0, 'has-image': Boolean(getSlotDisplayUrl(slot)) }"
+                >
+                  <label :for="`product-photo-slot-${idx}`" class="photo-slot__trigger">
+                    <img
+                      v-if="getSlotDisplayUrl(slot)"
+                      :src="getSlotDisplayUrl(slot)"
+                      :alt="`Imagen ${idx + 1} del producto`"
+                      class="photo-slot__img"
+                    />
+                    <div v-else class="photo-slot__empty">
+                      <span class="photo-slot__plus" aria-hidden="true">+</span>
+                      <span class="photo-slot__caption">
+                        {{ idx === 0 ? 'Portada *' : `Foto ${idx + 1}` }}
+                      </span>
+                    </div>
+
+                    <span v-if="idx === 0 && getSlotDisplayUrl(slot)" class="photo-slot__badge">
+                      Portada
+                    </span>
+                    <span v-if="getSlotDisplayUrl(slot)" class="photo-slot__change">
+                      Cambiar
+                    </span>
+                  </label>
+
+                  <button
+                    v-if="getSlotDisplayUrl(slot)"
+                    type="button"
+                    class="photo-slot__remove"
+                    :aria-label="`Quitar imagen ${idx + 1}`"
+                    @click="clearImageSlot(idx)"
+                  >
+                    ×
+                  </button>
+
+                  <input
+                    :id="`product-photo-slot-${idx}`"
+                    type="file"
+                    accept="image/*"
+                    class="sr-only"
+                    @change="onSlotFileSelected(idx, $event)"
+                  />
                 </div>
-                <span v-if="currentImagePreview" class="photo-uploader__change">Cambiar foto</span>
-              </label>
-              <input
-                id="product-photo-input"
-                type="file"
-                accept="image/*"
-                class="sr-only"
-                @change="onFileSelected"
-              />
+              </div>
             </div>
 
             <div class="field">
@@ -899,7 +1179,7 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
             <div class="field-row">
               <div class="field">
                 <label for="prod-price" class="field__label">
-                  Precio regular ({{ storeConfig.currency }}) *
+                  Precio regular ({{ storeConfig.currencySymbol }}) *
                 </label>
                 <input
                   id="prod-price"
@@ -914,7 +1194,7 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
               </div>
 
               <div class="field">
-                <label for="prod-stock" class="field__label">Stock disponible (unidades) *</label>
+                <label for="prod-stock" class="field__label">Stock (unidades) *</label>
                 <input
                   id="prod-stock"
                   v-model="form.stockQuantity"
@@ -928,20 +1208,20 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
               </div>
             </div>
 
-            <!-- Bloque de Oferta (Tabla product_offers 3FN) -->
-            <div class="offer-box">
-              <label class="toggle-check offer-box__toggle">
+            <!-- Bloque de Oferta -->
+            <div class="offer-panel">
+              <label class="switch-check">
                 <input v-model="form.isOnSale" type="checkbox" />
-                <span>Poner producto en oferta</span>
-                <span v-if="liveDiscountPreview" class="offer-preview-badge">
+                <span>Poner en oferta</span>
+                <span v-if="liveDiscountPreview" class="offer-pct-pill">
                   -{{ liveDiscountPreview }}%
                 </span>
               </label>
 
-              <div v-if="form.isOnSale" class="field-row offer-box__fields">
+              <div v-if="form.isOnSale" class="field-row">
                 <div class="field">
                   <label for="prod-offer-price" class="field__label">
-                    Nuevo precio de oferta ({{ storeConfig.currency }}) *
+                    Precio oferta ({{ storeConfig.currencySymbol }}) *
                   </label>
                   <input
                     id="prod-offer-price"
@@ -956,7 +1236,7 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
                 </div>
 
                 <div class="field">
-                  <label for="prod-offer-label" class="field__label">Etiqueta de oferta</label>
+                  <label for="prod-offer-label" class="field__label">Etiqueta</label>
                   <input
                     id="prod-offer-label"
                     v-model="form.offerLabel"
@@ -975,7 +1255,7 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
                 v-model="form.shortDescription"
                 rows="2"
                 required
-                placeholder="Resumen corto para la tarjeta y la vista previa de WhatsApp..."
+                placeholder="Resumen corto para la tarjeta y WhatsApp..."
                 class="field__textarea"
               ></textarea>
             </div>
@@ -991,31 +1271,29 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
               ></textarea>
             </div>
 
-            <div class="toggles-row">
-              <label class="toggle-check">
+            <div class="toggles-bar">
+              <label class="switch-check">
                 <input v-model="form.active" type="checkbox" />
-                <span>Visible en la tienda</span>
+                <span>Visible en tienda</span>
               </label>
-              <label class="toggle-check">
+              <label class="switch-check">
                 <input v-model="form.featured" type="checkbox" />
-                <span>Producto destacado</span>
+                <span>Destacado</span>
               </label>
             </div>
           </form>
 
-          <footer class="form-modal__footer">
-            <button type="button" class="admin-btn-secondary" @click="closeFormModal">
-              Cancelar
-            </button>
+          <footer class="editor-modal__foot">
+            <button type="button" class="btn-secondary" @click="closeFormModal">Cancelar</button>
             <button
               type="submit"
               form="admin-product-form"
-              class="admin-btn-primary"
+              class="btn-primary"
               :disabled="isSaving"
             >
               {{
                 isUploadingImage
-                  ? 'Subiendo foto...'
+                  ? 'Subiendo fotos...'
                   : isSaving
                     ? 'Guardando...'
                     : isEditing
@@ -1032,351 +1310,538 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
 
 <style scoped>
 .admin-page {
-  padding: 0 0 4rem;
+  position: relative;
   min-height: 100vh;
+  padding: 1.25rem 0 4.5rem;
+  overflow-x: clip;
 }
 
-.admin-topbar {
-  position: sticky;
-  top: 0;
-  z-index: 30;
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border-bottom: 1px solid var(--border-subtle);
-  margin-bottom: 1.5rem;
+.admin-ambient {
+  position: fixed;
+  border-radius: 50%;
+  filter: blur(90px);
+  pointer-events: none;
+  z-index: 0;
 }
 
-.admin-topbar__inner {
-  max-width: 980px;
-  min-height: 64px;
-  padding-block: 0.6rem;
+.admin-ambient--pink {
+  width: 380px;
+  height: 380px;
+  top: -140px;
+  left: -80px;
+  background: rgba(255, 214, 224, 0.55);
+}
+
+.admin-ambient--lavender {
+  width: 340px;
+  height: 340px;
+  bottom: -120px;
+  right: -80px;
+  background: rgba(195, 177, 225, 0.35);
+}
+
+.admin-shell {
+  position: relative;
+  z-index: 1;
+  max-width: 960px;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+/* Encabezado minimalista transparente (como el catálogo) */
+.admin-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.85rem;
-  flex-wrap: wrap;
+  gap: 1rem;
+  padding: 0.35rem 0.15rem;
 }
 
-.admin-topbar__brand {
-  display: flex;
+.admin-brand {
+  display: inline-flex;
   align-items: center;
   gap: 0.7rem;
 }
 
-.admin-topbar__name {
-  display: block;
-  font-size: 0.94rem;
+.admin-brand__name {
   font-weight: 700;
-  letter-spacing: 0.08em;
-  color: var(--ink-primary);
+  font-size: 1rem;
+  letter-spacing: 0.16em;
+  color: var(--color-5);
 }
 
-.admin-topbar__email {
-  display: block;
-  font-size: 0.76rem;
-  color: var(--ink-muted);
-}
-
-.admin-topbar__actions {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.admin-container {
-  max-width: 980px;
-}
-
-.admin-card {
-  background: var(--bg-surface);
+.admin-logout-btn {
+  height: 40px;
+  padding: 0 1.05rem;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-subtle);
-  border-radius: 24px;
-  padding: clamp(1.25rem, 3.5vw, 2rem);
-  box-shadow: var(--shadow-card);
-}
-
-.admin-center {
-  display: flex;
-  flex-direction: column;
+  color: var(--color-5);
+  font-size: 0.85rem;
+  font-weight: 600;
+  display: inline-flex;
   align-items: center;
-  gap: 0.85rem;
-  text-align: center;
+  gap: 0.45rem;
+  box-shadow: 0 4px 14px -4px rgba(74, 78, 105, 0.1);
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    transform 0.15s ease;
 }
 
-.admin-setup,
-.admin-login {
-  max-width: 480px;
-  margin-inline: auto;
+.admin-logout-btn:hover {
+  background: var(--color-3);
+  border-color: var(--color-3);
+  transform: translateY(-1px);
+}
+
+.admin-logout-btn:active {
+  transform: scale(0.96);
+}
+
+/* Workspace */
+.admin-workspace {
   display: flex;
   flex-direction: column;
+  gap: 1.25rem;
+}
+
+.workspace-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 1rem;
 }
 
-.admin-login__brand {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 0.55rem;
-}
-
-.admin-eyebrow {
+.pill-eyebrow {
   display: inline-block;
   padding: 0.2rem 0.65rem;
   border-radius: var(--radius-pill);
   background: var(--color-3);
   color: var(--color-5);
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.12em;
+  margin-bottom: 0.35rem;
 }
 
-.admin-heading {
-  font-size: clamp(1.4rem, 3vw, 1.85rem);
+.page-title {
+  font-size: clamp(1.5rem, 3.2vw, 2.05rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--ink-primary);
+  line-height: 1.15;
+}
+
+.section-subtitle {
+  font-size: 1.05rem;
   font-weight: 700;
   color: var(--ink-primary);
+  margin-bottom: 0.2rem;
 }
 
-.admin-subtitle {
+.page-subtitle {
   font-size: 0.9rem;
   color: var(--ink-secondary);
   line-height: 1.5;
 }
 
-.admin-code {
-  padding: 0.85rem 1rem;
-  border-radius: 12px;
-  background: var(--color-2);
-  border: 1px solid var(--border-subtle);
-  font-size: 0.8rem;
-  overflow-x: auto;
-  color: var(--color-5);
-}
-
-.admin-form {
-  display: flex;
-  flex-direction: column;
-  gap: 0.9rem;
-}
-
-.admin-dashboard {
-  display: flex;
-  flex-direction: column;
-  gap: 1.15rem;
-}
-
-.dashboard-header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 1rem;
-}
-
-.dashboard-header__actions {
-  display: flex;
+.segmented-tabs {
+  display: inline-flex;
   align-items: center;
-  gap: 0.55rem;
-}
-
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.75rem;
-}
-
-.stat-box {
-  background: var(--bg-surface);
+  gap: 0.3rem;
+  padding: 0.3rem;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.85);
   border: 1px solid var(--border-subtle);
-  border-radius: 18px;
-  padding: 0.85rem 1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
   box-shadow: var(--shadow-card);
 }
 
-.stat-box__label {
-  font-size: 0.74rem;
-  font-weight: 600;
-  color: var(--ink-muted);
-}
-
-.stat-box__value {
-  font-size: 1.4rem;
-  color: var(--ink-primary);
-}
-
-.admin-tabs {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.4rem;
-  padding: 0.32rem;
+.segmented-tab {
+  height: 38px;
+  padding: 0 1.05rem;
   border-radius: var(--radius-pill);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-}
-
-.admin-tab {
-  height: 40px;
-  border-radius: var(--radius-pill);
-  font-size: 0.86rem;
+  font-size: 0.85rem;
   font-weight: 700;
   color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
   transition:
     background-color 0.2s ease,
     color 0.2s ease;
 }
 
-.admin-tab.is-active {
+.segmented-tab.is-active {
   background: var(--color-5);
   color: var(--color-1);
 }
 
-.toolbar {
+.tab-count {
+  font-size: 0.74rem;
+  padding: 0.08rem 0.46rem;
+  border-radius: var(--radius-pill);
+  background: rgba(84, 40, 131, 0.1);
+}
+
+.segmented-tab.is-active .tab-count {
+  background: rgba(255, 214, 224, 0.28);
+  color: var(--color-3);
+}
+
+.surface-card {
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--border-subtle);
+  border-radius: 24px;
+  padding: clamp(1.25rem, 3.5vw, 1.85rem);
+  box-shadow: var(--shadow-card);
+}
+
+.admin-setup,
+.admin-center,
+.empty-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.85rem;
+}
+
+.empty-box {
+  padding: 3rem 1.5rem;
+}
+
+.empty-box__icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--color-2);
+  color: var(--color-5);
+  border: 1px solid var(--color-3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.4rem;
+}
+
+.empty-box__title {
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.toast-banner {
+  padding: 0.8rem 1.1rem;
+  border-radius: 16px;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.toast-banner--success {
+  background: rgba(255, 214, 224, 0.6);
+  border: 1px solid var(--color-3);
+  color: var(--color-5);
+}
+
+.toast-banner--error {
+  background: rgba(166, 38, 57, 0.1);
+  border: 1px solid rgba(166, 38, 57, 0.28);
+  color: #8f1d2c;
+}
+
+/* Barra de búsqueda + CTA */
+.action-bar {
   display: flex;
   align-items: center;
   gap: 0.75rem;
   flex-wrap: wrap;
 }
 
-.toolbar__search {
-  flex: 1 1 240px;
-  height: 46px;
-  padding: 0 1.1rem;
+.search-box {
+  position: relative;
+  flex: 1 1 260px;
+  display: flex;
+  align-items: center;
+}
+
+.search-box__icon {
+  position: absolute;
+  left: 1.05rem;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+.search-box__input {
+  width: 100%;
+  height: 48px;
+  padding: 0 1.1rem 0 2.85rem;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   font-size: 0.92rem;
+  box-shadow: var(--shadow-card);
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
-.toolbar__search:focus {
+.search-box__input:focus {
   outline: none;
   border-color: var(--color-4);
   box-shadow: 0 0 0 3px var(--color-3);
 }
 
-.toolbar__add {
+.action-bar__cta {
+  height: 48px;
   white-space: nowrap;
 }
 
-.admin-empty {
-  text-align: center;
+/* Filtro de categorías en Productos */
+.admin-filter-strip {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 0.85rem;
+  gap: 0.55rem;
 }
 
+.admin-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-bottom: 0.15rem;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.admin-filter-row::-webkit-scrollbar {
+  display: none;
+}
+
+.admin-filter-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 36px;
+  padding: 0 0.85rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    transform 0.15s ease;
+}
+
+.admin-filter-chip:hover {
+  border-color: var(--color-4);
+  color: var(--color-5);
+}
+
+.admin-filter-chip.is-active {
+  background: var(--color-5);
+  border-color: var(--color-5);
+  color: var(--color-1);
+  box-shadow: 0 6px 14px -6px rgba(84, 40, 131, 0.35);
+}
+
+.admin-filter-chip__count {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 0.35rem;
+  border-radius: var(--radius-pill);
+  background: var(--color-2);
+  color: var(--color-5);
+  font-size: 0.7rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.admin-filter-chip.is-active .admin-filter-chip__count {
+  background: var(--color-3);
+  color: var(--color-5);
+}
+
+.admin-filter-chip--sub {
+  height: 31px;
+  padding: 0 0.72rem;
+  font-size: 0.76rem;
+  background: rgba(255, 244, 230, 0.75);
+}
+
+.admin-filter-chip--sub.is-active {
+  background: var(--color-4);
+  border-color: var(--color-4);
+  color: var(--color-5);
+  box-shadow: none;
+}
+
+.admin-filter-chip--sub.is-active .admin-filter-chip__count {
+  background: var(--color-1);
+  color: var(--color-5);
+}
+
+.empty-box__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.6rem;
+  margin-top: 0.25rem;
+}
+
+/* Lista de productos */
 .inventory-list {
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
+  gap: 0.9rem;
 }
 
-.inv-item {
+.product-row {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: 20px;
-  padding: 0.9rem;
+  border-radius: 22px;
+  padding: 0.95rem 1.05rem;
   display: grid;
-  grid-template-columns: 84px minmax(0, 1fr) auto;
+  grid-template-columns: 88px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 1rem;
+  gap: 1.05rem;
   box-shadow: var(--shadow-card);
+  transition:
+    transform 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
-.inv-item.is-hidden-product {
-  opacity: 0.68;
+.product-row:hover {
+  transform: translateY(-2px);
+  border-color: var(--color-4);
+  box-shadow: var(--shadow-card-hover);
 }
 
-.inv-item__img {
-  width: 84px;
-  height: 84px;
-  border-radius: 14px;
-  object-fit: cover;
+.product-row.is-hidden {
+  opacity: 0.65;
+}
+
+.product-row__thumb-wrap {
+  position: relative;
+  width: 88px;
+  height: 88px;
+  border-radius: 16px;
+  overflow: hidden;
   background: var(--bg-image);
 }
 
-.inv-item__body {
+.product-row__thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.thumb-count {
+  position: absolute;
+  bottom: 5px;
+  right: 5px;
+  padding: 0.1rem 0.42rem;
+  border-radius: var(--radius-pill);
+  background: rgba(84, 40, 131, 0.85);
+  color: #ffffff;
+  font-size: 0.64rem;
+  font-weight: 700;
+}
+
+.product-row__info {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.28rem;
 }
 
-.inv-item__badges {
+.product-row__tags {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
 }
 
-.chip {
-  font-size: 0.68rem;
+.tag {
+  font-size: 0.67rem;
   font-weight: 700;
   text-transform: uppercase;
-  padding: 0.14rem 0.52rem;
+  letter-spacing: 0.04em;
+  padding: 0.16rem 0.55rem;
   border-radius: var(--radius-pill);
   background: var(--color-2);
   color: var(--color-5);
 }
 
-.chip--sub {
-  background: rgba(195, 177, 225, 0.32);
+.tag--sub {
+  background: rgba(195, 177, 225, 0.34);
 }
 
-.chip--offer {
+.tag--offer {
   background: #d9467a;
   color: #ffffff;
 }
 
-.chip--hidden {
+.tag--muted {
   background: rgba(74, 78, 105, 0.16);
 }
 
-.inv-item__title {
-  font-size: 1rem;
+.product-row__title {
+  font-size: 1.02rem;
   font-weight: 700;
   color: var(--ink-primary);
+  line-height: 1.25;
 }
 
-.inv-item__price-row {
+.product-row__pricing {
   display: flex;
   align-items: baseline;
   gap: 0.45rem;
 }
 
-.inv-item__old-price {
+.price-old {
   font-size: 0.82rem;
   color: var(--ink-muted);
   text-decoration: line-through;
 }
 
-.inv-item__price {
-  font-size: 1.05rem;
+.price-current {
+  font-size: 1.08rem;
   color: var(--ink-primary);
 }
 
-.inv-item__price.is-offer {
+.price-current.is-offer {
   color: #c72c64;
 }
 
-.inv-item__right {
+.product-row__controls {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 0.55rem;
+  gap: 0.6rem;
 }
 
-.stock-control {
+.stock-widget {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
 }
 
-.stock-control__label {
+.stock-widget__label {
   font-size: 0.74rem;
   font-weight: 700;
   color: var(--ink-muted);
@@ -1385,16 +1850,16 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
 .stock-stepper {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.18rem 0.3rem;
+  gap: 0.3rem;
+  padding: 0.2rem 0.32rem;
   border-radius: var(--radius-pill);
   background: var(--color-2);
   border: 1px solid var(--border-subtle);
 }
 
 .stock-stepper__btn {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   background: var(--bg-surface);
   color: var(--color-5);
@@ -1402,6 +1867,7 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition: background-color 0.15s ease;
 }
 
 .stock-stepper__btn:hover:not(:disabled) {
@@ -1413,9 +1879,9 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
 }
 
 .stock-stepper__val {
-  min-width: 24px;
+  min-width: 26px;
   text-align: center;
-  font-size: 0.86rem;
+  font-size: 0.88rem;
   color: var(--ink-primary);
 }
 
@@ -1423,15 +1889,15 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
   color: #a62639;
 }
 
-.inv-item__actions {
+.row-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
+  gap: 0.38rem;
 }
 
-.action-pill {
-  height: 32px;
-  padding: 0 0.78rem;
+.chip-btn {
+  height: 34px;
+  padding: 0 0.85rem;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-subtle);
   background: var(--color-2);
@@ -1441,39 +1907,33 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
   transition: background-color 0.18s ease;
 }
 
-.action-pill:hover {
+.chip-btn:hover {
   background: var(--color-3);
 }
 
-.action-pill--danger {
+.chip-btn--danger {
   color: #a62639;
-  border-color: rgba(166, 38, 57, 0.25);
+  border-color: rgba(166, 38, 57, 0.22);
 }
 
-.action-pill--danger:hover {
+.chip-btn--danger:hover {
   background: rgba(166, 38, 57, 0.12);
 }
 
-/* Categories Tab */
+/* Categorías */
 .cat-creator {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 0.95rem;
 }
 
-.cat-creator__title {
-  font-size: 1.1rem;
-  font-weight: 700;
-  color: var(--ink-primary);
-}
-
-.cat-creator__row {
+.cat-creator__fields {
   display: grid;
   grid-template-columns: 1fr 1.2fr auto;
   gap: 0.65rem;
 }
 
-.cat-list {
+.cat-grid {
   display: flex;
   flex-direction: column;
   gap: 0.9rem;
@@ -1482,15 +1942,14 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
 .cat-card {
   display: flex;
   flex-direction: column;
-  gap: 0.9rem;
+  gap: 0.95rem;
 }
 
-.cat-card__top {
+.cat-card__head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 0.75rem;
-  flex-wrap: wrap;
 }
 
 .cat-card__name {
@@ -1511,31 +1970,33 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
   color: var(--ink-secondary);
 }
 
-.subcat-section {
-  padding-top: 0.8rem;
+.subcat-block {
+  padding-top: 0.85rem;
   border-top: 1px dashed var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
+  gap: 0.65rem;
 }
 
-.subcat-section__label {
-  font-size: 0.78rem;
+.subcat-block__label {
+  font-size: 0.76rem;
   font-weight: 700;
-  color: var(--ink-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
 }
 
-.subcat-pills {
+.subcat-list {
   display: flex;
   flex-wrap: wrap;
   gap: 0.45rem;
 }
 
-.subcat-tag {
+.subcat-pill {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.28rem 0.65rem;
+  padding: 0.3rem 0.65rem;
   border-radius: var(--radius-pill);
   background: var(--color-3);
   color: var(--color-5);
@@ -1543,61 +2004,34 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
   font-weight: 700;
 }
 
-.subcat-tag__remove {
+.subcat-pill__del {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.78);
   color: var(--color-5);
-  font-size: 0.9rem;
-  line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 
-.subcat-empty {
+.subcat-hint {
   font-size: 0.82rem;
   color: var(--ink-muted);
 }
 
-.subcat-add-form {
+.subcat-form {
   display: flex;
-  gap: 0.5rem;
+  gap: 0.55rem;
   flex-wrap: wrap;
 }
 
-.subcat-add-form__input {
+.subcat-form__input {
   flex: 1 1 220px;
 }
 
-/* Offer Box inside Form Modal */
-.offer-box {
-  padding: 0.85rem 1rem;
-  border-radius: 16px;
-  background: rgba(255, 214, 224, 0.35);
-  border: 1px solid var(--color-3);
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-.offer-box__toggle {
-  justify-content: flex-start;
-}
-
-.offer-preview-badge {
-  margin-left: auto;
-  padding: 0.14rem 0.55rem;
-  border-radius: var(--radius-pill);
-  background: #d9467a;
-  color: #ffffff;
-  font-size: 0.74rem;
-  font-weight: 800;
-}
-
-/* Shared Buttons & Form Styles */
-.admin-btn-primary {
+/* Botones principales */
+.btn-primary {
   height: 46px;
   padding: 0 1.35rem;
   border-radius: var(--radius-pill);
@@ -1608,21 +2042,27 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background-color 0.2s ease;
+  gap: 0.45rem;
+  box-shadow: 0 10px 24px -10px rgba(84, 40, 131, 0.45);
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease,
+    transform 0.15s ease;
 }
 
-.admin-btn-primary:hover:not(:disabled) {
+.btn-primary:hover:not(:disabled) {
   background: var(--color-3);
   color: var(--color-5);
+  transform: translateY(-1px);
 }
 
-.admin-btn-primary:disabled {
+.btn-primary:disabled {
   opacity: 0.6;
   cursor: wait;
 }
 
-.admin-btn-secondary {
-  height: 42px;
+.btn-secondary {
+  height: 46px;
   padding: 0 1.15rem;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-subtle);
@@ -1633,68 +2073,15 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition: background-color 0.18s ease;
 }
 
-.admin-btn-secondary:hover {
+.btn-secondary:hover {
   background: var(--color-3);
 }
 
-.admin-btn-ghost {
-  height: 42px;
-  padding: 0 0.9rem;
-  border-radius: var(--radius-pill);
-  color: var(--ink-secondary);
-  font-size: 0.86rem;
-  font-weight: 600;
-}
-
-.admin-btn-ghost:hover {
-  background: var(--color-3);
-  color: var(--color-5);
-}
-
-.admin-back-link {
-  text-align: center;
-  font-size: 0.84rem;
-  font-weight: 600;
-  color: var(--ink-secondary);
-}
-
-.admin-alert {
-  padding: 0.75rem 1rem;
-  border-radius: 14px;
-  font-size: 0.86rem;
-  font-weight: 600;
-}
-
-.admin-alert--success {
-  background: rgba(255, 214, 224, 0.55);
-  border: 1px solid var(--color-3);
-  color: var(--color-5);
-}
-
-.admin-alert--error {
-  background: rgba(166, 38, 57, 0.1);
-  border: 1px solid rgba(166, 38, 57, 0.3);
-  color: #8f1d2c;
-}
-
-.admin-spinner {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  border: 3px solid var(--color-3);
-  border-top-color: var(--color-5);
-  animation: spin 0.75s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.form-overlay {
+/* Modal editor de producto + Galería de 3 fotos */
+.modal-backdrop {
   position: fixed;
   inset: 0;
   z-index: 80;
@@ -1706,103 +2093,200 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
   backdrop-filter: blur(8px);
 }
 
-.form-modal {
+.editor-modal {
   width: 100%;
-  max-width: 540px;
+  max-width: 560px;
   max-height: 92vh;
   background: var(--bg-surface);
-  border-radius: 26px;
+  border-radius: 28px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   box-shadow: var(--shadow-modal);
 }
 
-.form-modal__header {
-  padding: 1.05rem 1.35rem;
+.editor-modal__head {
+  padding: 1.1rem 1.4rem;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--color-2);
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 1rem;
 }
 
-.form-modal__title {
+.editor-modal__title {
   font-size: 1.15rem;
   font-weight: 700;
   color: var(--ink-primary);
 }
 
-.form-modal__close {
-  width: 34px;
-  height: 34px;
+.editor-modal__close {
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   background: var(--color-1);
+  border: 1px solid var(--border-subtle);
   color: var(--ink-primary);
   font-weight: 700;
 }
 
-.form-modal__body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 1.15rem 1.35rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.9rem;
+.editor-modal__close:hover {
+  background: var(--color-3);
 }
 
-.form-modal__footer {
-  padding: 0.95rem 1.35rem calc(1.1rem + env(safe-area-inset-bottom));
+.editor-modal__body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1.2rem 1.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.editor-modal__foot {
+  padding: 0.95rem 1.4rem calc(1.1rem + env(safe-area-inset-bottom));
   border-top: 1px solid var(--border-subtle);
   display: grid;
-  grid-template-columns: 1fr 1.5fr;
+  grid-template-columns: 1fr 1.6fr;
   gap: 0.65rem;
 }
 
-.photo-uploader__box {
-  position: relative;
+/* Galería 3 slots */
+.gallery-section {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 180px;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.gallery-section__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.gallery-section__hint {
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+}
+
+.gallery-slots {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+.photo-slot {
+  position: relative;
+  aspect-ratio: 1 / 1;
   border-radius: 18px;
   border: 2px dashed var(--color-4);
   background: var(--color-2);
-  cursor: pointer;
   overflow: hidden;
+  transition:
+    border-color 0.2s ease,
+    transform 0.15s ease;
 }
 
-.photo-uploader__preview {
+.photo-slot--primary {
+  border-color: var(--color-5);
+}
+
+.photo-slot.has-image {
+  border-style: solid;
+  border-color: var(--border-subtle);
+}
+
+.photo-slot__trigger {
   width: 100%;
-  max-height: 230px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.photo-slot__img {
+  width: 100%;
+  height: 100%;
   object-fit: cover;
 }
 
-.photo-uploader__placeholder {
-  padding: 1.4rem;
-  text-align: center;
+.photo-slot__empty {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.35rem;
+  justify-content: center;
+  gap: 0.2rem;
   color: var(--ink-secondary);
-  font-size: 0.84rem;
+  text-align: center;
+  padding: 0.5rem;
 }
 
-.photo-uploader__icon {
-  font-size: 2rem;
-}
-
-.photo-uploader__change {
-  position: absolute;
-  bottom: 0.65rem;
-  right: 0.65rem;
-  padding: 0.32rem 0.78rem;
-  border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.94);
+.photo-slot__plus {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--bg-surface);
   color: var(--color-5);
-  font-size: 0.76rem;
+  font-size: 1.35rem;
   font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 10px rgba(74, 78, 105, 0.1);
+}
+
+.photo-slot__caption {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--color-5);
+}
+
+.photo-slot__badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 0.14rem 0.48rem;
+  border-radius: var(--radius-pill);
+  background: var(--color-5);
+  color: #ffffff;
+  font-size: 0.64rem;
+  font-weight: 700;
+}
+
+.photo-slot__change {
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.18rem 0.6rem;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--color-5);
+  font-size: 0.7rem;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+}
+
+.photo-slot__remove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.94);
+  color: #a62639;
+  font-size: 1rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
 }
 
 .field {
@@ -1826,7 +2310,7 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
 .field__input,
 .field__textarea {
   width: 100%;
-  padding: 0.65rem 0.9rem;
+  padding: 0.68rem 0.92rem;
   border-radius: 14px;
   border: 1px solid var(--border-subtle);
   background: var(--color-2);
@@ -1842,14 +2326,33 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
   box-shadow: 0 0 0 3px var(--color-3);
 }
 
-.toggles-row {
+.offer-panel {
+  padding: 0.9rem 1rem;
+  border-radius: 16px;
+  background: rgba(255, 214, 224, 0.36);
+  border: 1px solid var(--color-3);
   display: flex;
-  flex-wrap: wrap;
-  gap: 1rem;
-  padding-top: 0.25rem;
+  flex-direction: column;
+  gap: 0.75rem;
 }
 
-.toggle-check {
+.offer-pct-pill {
+  margin-left: auto;
+  padding: 0.14rem 0.55rem;
+  border-radius: var(--radius-pill);
+  background: #d9467a;
+  color: #ffffff;
+  font-size: 0.74rem;
+  font-weight: 800;
+}
+
+.toggles-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.15rem;
+}
+
+.switch-check {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
@@ -1859,38 +2362,65 @@ VITE_SUPABASE_ANON_KEY=tu-clave-anon-public</pre>
   cursor: pointer;
 }
 
+.admin-spinner {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3px solid var(--color-3);
+  border-top-color: var(--color-5);
+  animation: spin 0.75s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @media (max-width: 720px) {
-  .stats-grid {
+  .workspace-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .segmented-tabs {
+    display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .cat-creator__row {
+  .segmented-tab {
+    justify-content: center;
+  }
+
+  .cat-creator__fields {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .inv-item {
-    grid-template-columns: 72px minmax(0, 1fr);
+  .product-row {
+    grid-template-columns: 74px minmax(0, 1fr);
   }
 
-  .inv-item__img {
-    width: 72px;
-    height: 72px;
+  .product-row__thumb-wrap {
+    width: 74px;
+    height: 74px;
   }
 
-  .inv-item__right {
+  .product-row__controls {
     grid-column: 1 / -1;
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
+    padding-top: 0.65rem;
+    border-top: 1px dashed var(--border-subtle);
   }
 
-  .form-overlay {
+  .modal-backdrop {
     padding: 0;
     align-items: flex-end;
   }
 
-  .form-modal {
+  .editor-modal {
     max-height: 92vh;
     border-radius: 24px 24px 0 0;
   }

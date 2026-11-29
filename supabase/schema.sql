@@ -187,8 +187,25 @@ create trigger trg_validate_offer_price
   execute function public.validate_offer_price();
 
 -- ============================================================================
+-- 4B. TABLA: product_images (1FN, 2FN, 3FN)
+--     Almacena hasta múltiples imágenes ordenadas por producto (0 = portada, 1, 2...).
+-- ============================================================================
+create table if not exists public.product_images (
+  id uuid primary key default gen_random_uuid(),
+  product_id text not null references public.products(id) on delete cascade,
+  image_url text not null,
+  position smallint not null default 0 check (position >= 0 and position < 10),
+  created_at timestamptz not null default now(),
+  unique (product_id, position)
+);
+
+create index if not exists idx_product_images_product
+  on public.product_images (product_id, position asc);
+
+-- ============================================================================
 -- 5. VISTA DE LECTURA OPTIMIZADA (respeta RLS mediante security_invoker = true)
 -- ============================================================================
+drop view if exists public.v_catalog_products;
 create or replace view public.v_catalog_products
 with (security_invoker = true)
 as
@@ -206,6 +223,14 @@ select
   p.price,
   p.stock_quantity,
   p.image,
+  coalesce(
+    (
+      select array_agg(pi.image_url order by pi.position asc)
+      from public.product_images pi
+      where pi.product_id = p.id
+    ),
+    array[p.image]
+  ) as images,
   p.badge,
   p.featured,
   p.active,
@@ -276,6 +301,7 @@ grant select on
   public.subcategories,
   public.products,
   public.product_offers,
+  public.product_images,
   public.v_catalog_products
 to anon, authenticated;
 
@@ -283,13 +309,15 @@ grant insert, update, delete on
   public.categories,
   public.subcategories,
   public.products,
-  public.product_offers
+  public.product_offers,
+  public.product_images
 to authenticated;
 
 alter table public.categories enable row level security;
 alter table public.subcategories enable row level security;
 alter table public.products enable row level security;
 alter table public.product_offers enable row level security;
+alter table public.product_images enable row level security;
 
 -- categories
 drop policy if exists "Public read active categories" on public.categories;
@@ -333,6 +361,17 @@ create policy "Public read active offers"
 drop policy if exists "Authenticated manage offers" on public.product_offers;
 create policy "Authenticated manage offers"
   on public.product_offers for all to authenticated
+  using (true) with check (true);
+
+-- product_images
+drop policy if exists "Public read product images" on public.product_images;
+create policy "Public read product images"
+  on public.product_images for select to anon, authenticated
+  using (true);
+
+drop policy if exists "Authenticated manage product images" on public.product_images;
+create policy "Authenticated manage product images"
+  on public.product_images for all to authenticated
   using (true) with check (true);
 
 -- ============================================================================

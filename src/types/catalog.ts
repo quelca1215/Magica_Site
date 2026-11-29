@@ -48,7 +48,10 @@ export interface Product {
   discountPercent?: number | null
   /** Cantidad disponible en stock */
   stockQuantity: number
+  /** Imagen principal (portada) */
   image: string
+  /** Galería ordenada de imágenes del producto (hasta 3+) */
+  images?: string[]
   badge?: string
   featured?: boolean
   active?: boolean
@@ -85,4 +88,13 @@ export function getDiscountPercent(product: Product): number | null {
   if (product.offerPrice >= product.price) return null
   if (typeof product.discountPercent === 'number') return product.discountPercent
   return Math.round(((product.price - product.offerPrice) / product.price) * 100)
+}
+
+export function getProductImages(product: Pick<Product, 'image' | 'images'>): string[] {
+  const raw = Array.isArray(product.images) ? product.images : []
+  const cleaned = raw.map((url) => url.trim()).filter(Boolean)
+  if (cleaned.length > 0) {
+    return Array.from(new Set(cleaned))
+  }
+  return product.image?.trim() ? [product.image.trim()] : []
 }

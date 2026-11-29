@@ -17,9 +17,9 @@ const waBusinessCatalogUrl = computed(() => buildWhatsAppBusinessCatalogUrl())
 
 const whatsappButtonLabel = computed(() => {
   if (cart.distinctCount === 1) {
-    return 'Enviar tarjeta por WhatsApp'
+    return 'Comprar por WhatsApp'
   }
-  return `Enviar ${cart.distinctCount} tarjetas por WhatsApp`
+  return `Comprar ${cart.distinctCount} productos por WhatsApp`
 })
 
 function handleKeydown(event: KeyboardEvent) {

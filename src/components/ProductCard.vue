@@ -3,7 +3,12 @@ import { computed } from 'vue'
 import { resolveCategoryLabel } from '@/data/products'
 import { useCartStore } from '@/stores/cart'
 import { useCatalogStore } from '@/stores/catalog'
-import { getDiscountPercent, getEffectivePrice, type Product } from '@/types/catalog'
+import {
+  getDiscountPercent,
+  getEffectivePrice,
+  getProductImages,
+  type Product,
+} from '@/types/catalog'
 import { buildCardOnlyWhatsAppUrl, formatPrice } from '@/utils/whatsapp'
 
 interface Props {
@@ -23,6 +28,7 @@ const cart = useCartStore()
 const catalog = useCatalogStore()
 
 const categoryLabel = computed(() => resolveCategoryLabel(props.product, catalog.categories))
+const galleryCount = computed(() => getProductImages(props.product).length)
 const quantityInCart = computed(() => cart.getQuantity(props.product.id))
 const effectivePrice = computed(() => getEffectivePrice(props.product))
 const discountPercent = computed(() => getDiscountPercent(props.product))
@@ -79,6 +85,14 @@ const topBadgeText = computed(() => {
       <span v-if="isOutOfStock" class="product-card__badge badge--soldout">Agotado</span>
       <span v-else-if="topBadgeText" class="product-card__badge" :class="badgeToneClass">
         {{ topBadgeText }}
+      </span>
+
+      <span
+        v-if="galleryCount > 1"
+        class="product-card__gallery-pill tabular-nums"
+        :aria-label="`${galleryCount} fotos disponibles`"
+      >
+        {{ galleryCount }} fotos
       </span>
 
       <button
@@ -333,6 +347,20 @@ const topBadgeText = computed(() => {
 .badge--soldout {
   background: rgba(74, 78, 105, 0.88);
   color: #ffffff;
+}
+
+.product-card__gallery-pill {
+  position: absolute;
+  left: 0.65rem;
+  bottom: 0.65rem;
+  padding: 0.2rem 0.52rem;
+  border-radius: var(--radius-pill);
+  background: rgba(84, 40, 131, 0.78);
+  backdrop-filter: blur(6px);
+  color: #ffffff;
+  font-size: 0.66rem;
+  font-weight: 700;
+  pointer-events: none;
 }
 
 .product-card__quickview {

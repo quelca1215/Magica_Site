@@ -36,6 +36,8 @@ describe('whatsapp & catalog utils', () => {
   })
 
   it('formats prices cleanly without trailing .00 on whole numbers', () => {
+    expect(formatPrice(120)).toBe('Bs. 120')
+    expect(formatPrice(120.5)).toBe('Bs. 120.50')
     const formatted = formatPrice(24, 'es-US', 'USD')
     expect(formatted).toContain('24')
   })

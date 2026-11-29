@@ -16,6 +16,17 @@ export function formatPrice(
   locale: string = storeConfig.locale,
   currency: string = storeConfig.currency,
 ): string {
+  const isBoliviano =
+    currency === 'BOB' || currency === 'BOL' || currency === 'Bs.' || currency === 'Bs'
+
+  if (isBoliviano) {
+    const formattedNumber = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: amount % 1 === 0 ? 0 : 2,
+      maximumFractionDigits: 2,
+    }).format(amount)
+    return `${storeConfig.currencySymbol} ${formattedNumber}`
+  }
+
   return new Intl.NumberFormat(locale, {
     style: 'currency',
     currency,

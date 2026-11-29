@@ -31,6 +31,8 @@ const selectedProduct = ref<Product | null>(null)
 const selectedProductQty = ref(1)
 const sharedOrderItems = ref<CartItem[]>([])
 const sharedOrderCustomer = ref('')
+const sharedOrderMissingCount = ref(0)
+const isLoadingSharedOrder = ref(false)
 const catalogSectionRef = ref<HTMLElement | null>(null)
 const { isIntroRevealed, completeIntro } = useIntro()
 let ctx: gsap.Context | undefined
@@ -39,21 +41,57 @@ watch(selectedCategory, () => {
   selectedSubcategory.value = 'all'
 })
 
+function extractIncomingShareLink(): {
+  kind: 'product' | 'order'
+  productId?: string
+  qty?: number
+  rawItems?: string
+  customerName: string
+} | null {
+  if (typeof window === 'undefined') return null
+  const url = new URL(window.location.href)
+  const params = url.searchParams
+  const pathname = url.pathname.replace(/\/+$/, '') || '/'
+  const customerName = params.get('cliente')?.trim() ?? ''
+
+  // Ruta /p/:id o query ?producto=:id
+  const pathProductMatch = pathname.match(/^\/p\/([^/]+)$/)
+  const productId = (pathProductMatch?.[1] ? decodeURIComponent(pathProductMatch[1]) : params.get('producto'))?.trim()
+  if (productId) {
+    const qtyParam = Number(params.get('qty'))
+    const qty = Number.isFinite(qtyParam) && qtyParam > 0 ? Math.min(99, Math.floor(qtyParam)) : 1
+    return { kind: 'product', productId, qty, customerName }
+  }
+
+  // Ruta /pedido?items=... o query ?pedido=...
+  const rawItems = (pathname === '/pedido' ? params.get('items') : params.get('pedido'))?.trim()
+  if (rawItems) {
+    return { kind: 'order', rawItems, customerName }
+  }
+
+  return null
+}
+
 function clearShareQueryParams() {
   if (typeof window === 'undefined' || typeof window.history?.replaceState !== 'function') return
   const url = new URL(window.location.href)
+  const isSharePath = /^\/(p\/[^/]+|pedido)\/?$/.test(url.pathname)
   const hadShareParams =
     url.searchParams.has('producto') ||
     url.searchParams.has('qty') ||
     url.searchParams.has('pedido') ||
+    url.searchParams.has('items') ||
     url.searchParams.has('cliente')
-  if (!hadShareParams) return
+
+  if (!isSharePath && !hadShareParams) return
 
   url.searchParams.delete('producto')
   url.searchParams.delete('qty')
   url.searchParams.delete('pedido')
+  url.searchParams.delete('items')
   url.searchParams.delete('cliente')
-  window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
+  const cleanPath = isSharePath ? '/' : url.pathname
+  window.history.replaceState({}, '', `${cleanPath}${url.search}${url.hash}`)
 }
 
 function handleOpenDetail(product: Product) {
@@ -64,44 +102,73 @@ function handleOpenDetail(product: Product) {
 function handleCloseDetail() {
   selectedProduct.value = null
   selectedProductQty.value = 1
-  clearShareQueryParams()
 }
 
 function handleCloseSharedOrder() {
   sharedOrderItems.value = []
   sharedOrderCustomer.value = ''
+  sharedOrderMissingCount.value = 0
+  isLoadingSharedOrder.value = false
   clearShareQueryParams()
 }
 
-function applyDeepLinkFromUrl() {
-  if (typeof window === 'undefined') return
-  const params = new URLSearchParams(window.location.search)
-
-  const productId = params.get('producto')?.trim()
-  if (productId && catalog.productMap[productId]) {
-    const qtyParam = Number(params.get('qty'))
-    selectedProductQty.value = Number.isFinite(qtyParam) && qtyParam > 0 ? Math.floor(qtyParam) : 1
-    selectedProduct.value = catalog.productMap[productId]
-    completeIntro()
-    return
+function applyDeepLinkFromUrl(isFinalLoad: boolean): boolean {
+  const incoming = extractIncomingShareLink()
+  if (!incoming) {
+    isLoadingSharedOrder.value = false
+    return false
   }
 
-  const orderParam = params.get('pedido')?.trim()
-  if (orderParam) {
-    const parsed = parseOrderItemsParam(orderParam, catalog.products)
+  completeIntro()
+
+  if (incoming.kind === 'product' && incoming.productId) {
+    const product = catalog.productMap[incoming.productId]
+    if (product) {
+      sharedOrderItems.value = [{ product, quantity: incoming.qty ?? 1 }]
+      sharedOrderCustomer.value = incoming.customerName
+      sharedOrderMissingCount.value = 0
+      isLoadingSharedOrder.value = false
+      return true
+    }
+
+    if (isFinalLoad) {
+      isLoadingSharedOrder.value = false
+    } else {
+      isLoadingSharedOrder.value = true
+    }
+    return false
+  }
+
+  if (incoming.kind === 'order' && incoming.rawItems) {
+    const requestedSegments = incoming.rawItems
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const parsed = parseOrderItemsParam(incoming.rawItems, catalog.products)
     if (parsed.length > 0) {
       sharedOrderItems.value = parsed
-      sharedOrderCustomer.value = params.get('cliente')?.trim() ?? ''
-      completeIntro()
+      sharedOrderCustomer.value = incoming.customerName
+      sharedOrderMissingCount.value = Math.max(0, requestedSegments.length - parsed.length)
+      isLoadingSharedOrder.value = false
+      return true
     }
+
+    if (isFinalLoad) {
+      isLoadingSharedOrder.value = false
+    } else {
+      isLoadingSharedOrder.value = true
+    }
+    return false
   }
+
+  return false
 }
 
 onMounted(async () => {
-  applyDeepLinkFromUrl()
+  applyDeepLinkFromUrl(false)
   await catalog.fetchPublicProducts()
   cart.rehydrateFromCatalog(catalog.products)
-  applyDeepLinkFromUrl()
+  applyDeepLinkFromUrl(true)
 })
 
 watch(isIntroRevealed, async (revealed) => {
@@ -285,7 +352,10 @@ function resetFilters() {
     <SharedOrderModal
       :items="sharedOrderItems"
       :customer-name="sharedOrderCustomer"
+      :is-loading="isLoadingSharedOrder"
+      :missing-count="sharedOrderMissingCount"
       @close="handleCloseSharedOrder"
+      @inspect-product="handleOpenDetail"
     />
   </div>
 </template>

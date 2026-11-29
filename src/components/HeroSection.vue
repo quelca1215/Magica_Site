@@ -210,15 +210,6 @@ onUnmounted(() => {
             </svg>
           </a>
 
-          <div class="hero__stats">
-            <span class="stat-pill">
-              <strong class="tabular-nums">{{ totalProducts }}</strong> productos
-            </span>
-            <span class="stat-pill">
-              <strong class="tabular-nums">{{ totalCategories }}</strong> categorías
-            </span>
-            <span class="stat-pill stat-pill--accent">WhatsApp 1-clic</span>
-          </div>
         </div>
       </div>
     </div>

@@ -6,7 +6,7 @@ import { useIntro } from '@/composables/useIntro'
 import { storeConfig } from '@/config/store'
 import { useCartStore } from '@/stores/cart'
 import {
-  buildWhatsAppBusinessCatalogUrl,
+  buildWhatsAppDirectChatUrl,
   formatPrice,
 } from '@/utils/whatsapp'
 
@@ -18,7 +18,7 @@ const { isIntroRevealed } = useIntro()
 
 let headerCtx: gsap.Context | undefined
 
-const generalWhatsAppUrl = computed(() => buildWhatsAppBusinessCatalogUrl())
+const generalWhatsAppUrl = computed(() => buildWhatsAppDirectChatUrl())
 
 function handleScroll() {
   if (typeof window === 'undefined') return
@@ -116,7 +116,6 @@ watch(
 
       <nav class="header-nav" aria-label="Navegación principal">
         <a href="#top" class="header-nav__item">Inicio</a>
-        <a href="#catalogo" class="header-nav__item">Catálogo</a>
         <button type="button" class="header-nav__item" @click="focusSearch">Buscar</button>
       </nav>
 
@@ -148,8 +147,8 @@ watch(
           target="_blank"
           rel="noopener noreferrer"
           class="header-icon-btn"
-          title="Ver catálogo en WhatsApp Business"
-          aria-label="Ver catálogo en WhatsApp Business"
+          title="Conversa con la casera"
+          aria-label="Conversa con la casera"
         >
           <svg
             width="17"
@@ -224,9 +223,9 @@ watch(
   border-radius: var(--radius-pill);
   border: 1px solid transparent;
   background: transparent;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
   gap: 0.75rem;
   transition:
     max-width 0.35s cubic-bezier(0.22, 1, 0.36, 1),
@@ -249,6 +248,7 @@ watch(
 }
 
 .brand-link {
+  justify-self: start;
   display: inline-flex;
   align-items: center;
   gap: 0.65rem;
@@ -263,9 +263,10 @@ watch(
 }
 
 .header-nav {
+  justify-self: center;
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 0.35rem;
 }
 
 .header-nav__item {
@@ -285,6 +286,7 @@ watch(
 }
 
 .header-actions {
+  justify-self: end;
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -370,6 +372,10 @@ watch(
 }
 
 @media (max-width: 760px) {
+  .app-header__bar {
+    grid-template-columns: 1fr auto;
+  }
+
   .header-nav {
     display: none;
   }
