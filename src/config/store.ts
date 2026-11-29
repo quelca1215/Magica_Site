@@ -22,7 +22,7 @@ export const storeConfig = {
    * Número de celular de WhatsApp Business (puedes escribirlo con o sin código de país).
    * Ejemplo Bolivia: '59175224335' o '75224335'.
    */
-  whatsappPhone: '57184345',
+  whatsappPhone: '71289102',
   /**
    * Enlace directo a tu catálogo completo de WhatsApp Business.
    * Si se deja vacío (''), se construye automáticamente como https://wa.me/c/<codigo><numero>.
