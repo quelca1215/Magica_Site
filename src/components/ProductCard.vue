@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { resolveCategoryLabel } from '@/data/products'
 import { useCartStore } from '@/stores/cart'
 import { useCatalogStore } from '@/stores/catalog'
 import {
+  getAvailableStock,
+  getCartItemKey,
+  getDefaultVariant,
   getDiscountPercent,
   getEffectivePrice,
+  getProductDisplayImage,
   getProductImages,
   type Product,
+  type ProductVariant,
 } from '@/types/catalog'
 import { buildCardOnlyWhatsAppUrl, formatPrice } from '@/utils/whatsapp'
 
@@ -21,27 +26,58 @@ const props = withDefaults(defineProps<Props>(), {
 })
 
 const emit = defineEmits<{
-  openDetail: [product: Product]
+  openDetail: [product: Product, variantSlug?: string]
 }>()
 
 const cart = useCartStore()
 const catalog = useCatalogStore()
 
+const selectedVariantSlug = ref<string | null>(
+  getDefaultVariant(props.product)?.colorSlug ?? null,
+)
+
+watch(
+  () => props.product,
+  (nextProduct) => {
+    const stillExists = nextProduct.variants?.some(
+      (v) => v.colorSlug === selectedVariantSlug.value,
+    )
+    if (!stillExists) {
+      selectedVariantSlug.value = getDefaultVariant(nextProduct)?.colorSlug ?? null
+    }
+  },
+)
+
+const variants = computed<ProductVariant[]>(() => props.product.variants ?? [])
+const selectedVariant = computed<ProductVariant | null>(() => {
+  if (variants.value.length === 0) return null
+  return (
+    variants.value.find((v) => v.colorSlug === selectedVariantSlug.value) ??
+    getDefaultVariant(props.product)
+  )
+})
+
+const displayImage = computed(() => getProductDisplayImage(props.product, selectedVariant.value))
+const activeStock = computed(() => getAvailableStock(props.product, selectedVariant.value))
+const activeCartKey = computed(() => getCartItemKey(props.product.id, selectedVariant.value))
+
 const categoryLabel = computed(() => resolveCategoryLabel(props.product, catalog.categories))
 const galleryCount = computed(() => getProductImages(props.product).length)
-const quantityInCart = computed(() => cart.getQuantity(props.product.id))
+const quantityInCart = computed(() =>
+  cart.getQuantity(props.product.id, selectedVariant.value?.colorSlug),
+)
 const effectivePrice = computed(() => getEffectivePrice(props.product))
 const discountPercent = computed(() => getDiscountPercent(props.product))
-const isOutOfStock = computed(() => props.product.stockQuantity <= 0)
-const isLowStock = computed(
-  () => props.product.stockQuantity > 0 && props.product.stockQuantity <= 5,
-)
+const isAllOutOfStock = computed(() => props.product.stockQuantity <= 0)
+const isOutOfStock = computed(() => activeStock.value <= 0)
+const isLowStock = computed(() => activeStock.value > 0 && activeStock.value <= 5)
 
 const directCardWhatsAppUrl = computed(() =>
   buildCardOnlyWhatsAppUrl([
     {
       product: props.product,
       quantity: Math.max(1, quantityInCart.value),
+      ...(selectedVariant.value ? { variant: selectedVariant.value } : {}),
     },
   ]),
 )
@@ -63,7 +99,7 @@ const topBadgeText = computed(() => {
 <template>
   <article
     class="product-card"
-    :class="{ 'is-out-of-stock': isOutOfStock }"
+    :class="{ 'is-out-of-stock': isAllOutOfStock }"
     data-testid="product-card"
   >
     <div class="product-card__media">
@@ -71,18 +107,20 @@ const topBadgeText = computed(() => {
         type="button"
         class="product-card__image-trigger"
         :aria-label="`Ver detalle de ${product.title}`"
-        @click="emit('openDetail', product)"
+        @click="emit('openDetail', product, selectedVariant?.colorSlug)"
       >
         <img
-          :src="product.image"
-          :alt="product.title"
+          :src="displayImage"
+          :alt="selectedVariant ? `${product.title} - ${selectedVariant.colorName}` : product.title"
           class="product-card__image"
           :loading="priority ? 'eager' : 'lazy'"
           decoding="async"
         />
       </button>
 
-      <span v-if="isOutOfStock" class="product-card__badge badge--soldout">Agotado</span>
+      <span v-if="isOutOfStock" class="product-card__badge badge--soldout">
+        {{ selectedVariant ? `Agotado (${selectedVariant.colorName})` : 'Agotado' }}
+      </span>
       <span v-else-if="topBadgeText" class="product-card__badge" :class="badgeToneClass">
         {{ topBadgeText }}
       </span>
@@ -99,7 +137,7 @@ const topBadgeText = computed(() => {
         type="button"
         class="product-card__quickview"
         :aria-label="`Vista rápida de ${product.title}`"
-        @click="emit('openDetail', product)"
+        @click="emit('openDetail', product, selectedVariant?.colorSlug)"
       >
         <svg
           class="quickview-icon"
@@ -131,12 +169,48 @@ const topBadgeText = computed(() => {
       </div>
 
       <h3 class="product-card__title">
-        <button type="button" class="product-card__title-btn" @click="emit('openDetail', product)">
+        <button
+          type="button"
+          class="product-card__title-btn"
+          @click="emit('openDetail', product, selectedVariant?.colorSlug)"
+        >
           {{ product.title }}
         </button>
       </h3>
 
       <p class="product-card__description">{{ product.shortDescription }}</p>
+
+      <!-- Selector interactivo de colores -->
+      <div v-if="variants.length > 0" class="card-colors" role="group" aria-label="Colores disponibles">
+        <div class="card-colors__swatches">
+          <button
+            v-for="variant in variants"
+            :key="variant.id"
+            type="button"
+            class="color-swatch"
+            :class="{
+              'is-selected': selectedVariant?.colorSlug === variant.colorSlug,
+              'is-soldout': variant.stockQuantity <= 0,
+            }"
+            :style="{ backgroundColor: variant.colorHex }"
+            :title="
+              variant.stockQuantity > 0
+                ? `${variant.colorName} (${variant.stockQuantity} disp.)`
+                : `${variant.colorName} — Agotado`
+            "
+            :aria-label="
+              variant.stockQuantity > 0
+                ? `Color ${variant.colorName}, ${variant.stockQuantity} disponibles`
+                : `Color ${variant.colorName}, agotado`
+            "
+            :aria-pressed="selectedVariant?.colorSlug === variant.colorSlug"
+            @click="selectedVariantSlug = variant.colorSlug"
+          ></button>
+        </div>
+        <span v-if="selectedVariant" class="card-colors__label" :class="{ 'is-soldout': isOutOfStock }">
+          {{ selectedVariant.colorName }}
+        </span>
+      </div>
 
       <div class="product-card__stock-row">
         <span
@@ -148,10 +222,14 @@ const topBadgeText = computed(() => {
         >
           {{
             isOutOfStock
-              ? 'Sin stock'
+              ? selectedVariant
+                ? `Agotado en ${selectedVariant.colorName}`
+                : 'Sin stock'
               : isLowStock
-                ? `¡Solo ${product.stockQuantity} en stock!`
-                : `${product.stockQuantity} disponibles`
+                ? selectedVariant
+                  ? `¡Solo ${activeStock} en ${selectedVariant.colorName}!`
+                  : `¡Solo ${activeStock} en stock!`
+                : `${activeStock} disponibles`
           }}
         </span>
       </div>
@@ -189,7 +267,7 @@ const topBadgeText = computed(() => {
           v-else-if="quantityInCart === 0"
           type="button"
           class="btn-add"
-          @click="cart.addItem(product, 1)"
+          @click="cart.addItem(product, 1, selectedVariant)"
         >
           <svg
             width="15"
@@ -215,7 +293,7 @@ const topBadgeText = computed(() => {
             type="button"
             class="qty-stepper__btn"
             :aria-label="`Quitar una unidad de ${product.title}`"
-            @click="cart.decrementItem(product.id)"
+            @click="cart.decrementItem(activeCartKey)"
           >
             −
           </button>
@@ -223,9 +301,9 @@ const topBadgeText = computed(() => {
           <button
             type="button"
             class="qty-stepper__btn"
-            :disabled="quantityInCart >= product.stockQuantity"
+            :disabled="quantityInCart >= activeStock"
             :aria-label="`Sumar una unidad de ${product.title}`"
-            @click="cart.incrementItem(product.id)"
+            @click="cart.incrementItem(activeCartKey)"
           >
             +
           </button>
@@ -437,6 +515,72 @@ const topBadgeText = computed(() => {
   font-weight: 600;
   background: rgba(195, 177, 225, 0.28);
   color: var(--color-5);
+}
+
+.card-colors {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  margin-top: 0.15rem;
+  flex-wrap: wrap;
+}
+
+.card-colors__swatches {
+  display: flex;
+  align-items: center;
+  gap: 0.38rem;
+  flex-wrap: wrap;
+}
+
+.color-swatch {
+  position: relative;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(84, 40, 131, 0.25);
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.color-swatch:hover {
+  transform: scale(1.12);
+}
+
+.color-swatch.is-selected {
+  box-shadow:
+    0 0 0 2px #ffffff,
+    0 0 0 3.5px var(--color-5);
+}
+
+.color-swatch.is-soldout {
+  opacity: 0.48;
+}
+
+.color-swatch.is-soldout::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  margin: auto;
+  width: 23px;
+  height: 2px;
+  background: #a62639;
+  border-radius: 2px;
+  transform: rotate(-45deg);
+  pointer-events: none;
+}
+
+.card-colors__label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.card-colors__label.is-soldout {
+  color: #a62639;
+  text-decoration: line-through;
 }
 
 .product-card__title {

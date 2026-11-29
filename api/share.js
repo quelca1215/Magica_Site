@@ -52,7 +52,7 @@ async function loadLiveProductMap() {
     const controller = new AbortController()
     const timeoutId = setTimeout(() => controller.abort(), 2500)
     const response = await fetch(
-      `${supabaseUrl.replace(/\/+$/, '')}/rest/v1/v_catalog_products?select=id,title,category_slug,category_name,subcategory_name,short_description,price,effective_price,is_on_sale,offer_label,discount_percent,image,active&active=eq.true`,
+      `${supabaseUrl.replace(/\/+$/, '')}/rest/v1/v_catalog_products?select=id,title,category_slug,category_name,subcategory_name,short_description,price,effective_price,is_on_sale,offer_label,discount_percent,image,variants,active&active=eq.true`,
       {
         headers: {
           apikey: supabaseKey,
@@ -82,6 +82,7 @@ async function loadLiveProductMap() {
         isOnSale: Boolean(row.is_on_sale),
         discountPercent: row.discount_percent ?? null,
         image: row.image,
+        variants: Array.isArray(row.variants) ? row.variants : [],
       }
     }
     return merged
@@ -140,16 +141,24 @@ function toAbsoluteUrl(origin, pathOrUrl) {
   return `${origin.replace(/\/+$/, '')}${normalizedPath}`
 }
 
+function findVariant(product, colorSlug) {
+  if (!colorSlug || !Array.isArray(product?.variants)) return null
+  return product.variants.find((v) => v?.color_slug === colorSlug) || null
+}
+
 function parseOrderItems(raw, productMap) {
   if (!raw) return []
   const result = []
   for (const segment of raw.split(',')) {
-    const [rawId, rawQty] = segment.split(':')
+    const [rawKey, rawQty] = segment.split(':')
+    const [rawId, rawColorSlug] = (rawKey || '').split('~')
     const id = (rawId || '').trim()
+    const colorSlug = (rawColorSlug || '').trim()
     const product = productMap[id]
     if (!product) continue
     const qty = Math.max(1, Math.min(99, Math.floor(Number(rawQty) || 1)))
-    result.push({ product, quantity: qty })
+    const variant = findVariant(product, colorSlug)
+    result.push({ product, quantity: qty, variant })
   }
   return result
 }
@@ -241,8 +250,11 @@ export default async function handler(req, res) {
   if (type === 'product') {
     const id = getQueryParam(req, 'id').trim()
     const qty = Math.max(1, Math.min(99, Math.floor(Number(getQueryParam(req, 'qty')) || 1)))
+    const colorSlug = getQueryParam(req, 'color').trim()
     const customerName = getQueryParam(req, 'cliente').trim()
     const product = productMap[id]
+    const variant = findVariant(product, colorSlug)
+    const colorSuffix = colorSlug ? `&color=${encodeURIComponent(colorSlug)}` : ''
     const clienteSuffix = customerName ? `&cliente=${encodeURIComponent(customerName)}` : ''
 
     if (product) {
@@ -256,21 +268,25 @@ export default async function handler(req, res) {
           ? ` (-${product.discountPercent}% OFERTA)`
           : ' (OFERTA)'
         : ''
+      const colorNameSuffix = variant?.color_name ? ` (${variant.color_name})` : ''
       const qtySuffix = qty > 1 ? ` (${qty}x · Total ${formatPrice(total)})` : ''
-      const queryPart = qty > 1 ? `?qty=${qty}` : ''
+      const shareParams = new URLSearchParams()
+      if (qty > 1) shareParams.set('qty', String(qty))
+      if (colorSlug) shareParams.set('color', colorSlug)
+      const queryPart = shareParams.toString() ? `?${shareParams.toString()}` : ''
 
       meta = {
-        title: `${product.title} · ${formatPrice(product.price)}${offerSuffix}${qtySuffix} | ${BRAND_NAME}`,
+        title: `${product.title}${colorNameSuffix} · ${formatPrice(product.price)}${offerSuffix}${qtySuffix} | ${BRAND_NAME}`,
         description: `${categoryLabel} — ${product.shortDescription}`,
-        image: toAbsoluteUrl(origin, product.image),
-        imageAlt: product.title,
+        image: toAbsoluteUrl(origin, variant?.image_url || product.image),
+        imageAlt: `${product.title}${colorNameSuffix}`,
         url: toAbsoluteUrl(origin, `/p/${encodeURIComponent(product.id)}${queryPart}`),
         type: 'product',
         priceAmount: product.price,
-        redirectUrl: `/?producto=${encodeURIComponent(product.id)}${qty > 1 ? `&qty=${qty}` : ''}${clienteSuffix}`,
+        redirectUrl: `/?producto=${encodeURIComponent(product.id)}${qty > 1 ? `&qty=${qty}` : ''}${colorSuffix}${clienteSuffix}`,
       }
     } else if (!isCrawler && id) {
-      meta.redirectUrl = `/?producto=${encodeURIComponent(id)}${qty > 1 ? `&qty=${qty}` : ''}${clienteSuffix}`
+      meta.redirectUrl = `/?producto=${encodeURIComponent(id)}${qty > 1 ? `&qty=${qty}` : ''}${colorSuffix}${clienteSuffix}`
     }
   } else if (type === 'order') {
     const rawItems = getQueryParam(req, 'items').trim()
@@ -284,7 +300,10 @@ export default async function handler(req, res) {
         0,
       )
       const firstItem = parsedItems[0]
-      const summaryParts = parsedItems.map((entry) => `${entry.quantity}x ${entry.product.title}`)
+      const summaryParts = parsedItems.map((entry) => {
+        const colorPart = entry.variant?.color_name ? ` (${entry.variant.color_name})` : ''
+        return `${entry.quantity}x ${entry.product.title}${colorPart}`
+      })
       const summaryText = summaryParts.join(' · ')
       const namePrefix = customerName ? `Cliente: ${customerName} — ` : ''
 
@@ -297,7 +316,7 @@ export default async function handler(req, res) {
       meta = {
         title: `Pedido ${BRAND_NAME} · ${totalQty} ${totalQty === 1 ? 'artículo' : 'artículos'} (${formatPrice(totalAmount)})`,
         description: `${namePrefix}${summaryText}`,
-        image: toAbsoluteUrl(origin, firstItem.product.image),
+        image: toAbsoluteUrl(origin, firstItem.variant?.image_url || firstItem.product.image),
         imageAlt: `Pedido ${BRAND_NAME}: ${firstItem.product.title}`,
         url: toAbsoluteUrl(origin, `/pedido?${shareParams.toString()}`),
         type: 'website',

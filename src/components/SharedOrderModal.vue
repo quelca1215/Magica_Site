@@ -7,8 +7,10 @@ import { resolveCategoryLabel } from '@/data/products'
 import { useCartStore } from '@/stores/cart'
 import { useCatalogStore } from '@/stores/catalog'
 import {
+  getCartItemKey,
   getDiscountPercent,
   getEffectivePrice,
+  getProductDisplayImage,
   type CartItem,
   type Product,
 } from '@/types/catalog'
@@ -29,7 +31,7 @@ const props = withDefaults(defineProps<Props>(), {
 
 const emit = defineEmits<{
   close: []
-  'inspect-product': [product: Product]
+  'inspect-product': [product: Product, variantSlug?: string]
 }>()
 
 const cart = useCartStore()
@@ -176,16 +178,24 @@ onUnmounted(() => {
             </p>
 
             <ul class="ticket-list">
-              <li v-for="item in items" :key="item.product.id" class="ticket-item">
+              <li
+                v-for="item in items"
+                :key="getCartItemKey(item.product.id, item.variant)"
+                class="ticket-item"
+              >
                 <button
                   type="button"
                   class="ticket-item__media"
                   :title="`Ver fotos de ${item.product.title}`"
-                  @click="emit('inspect-product', item.product)"
+                  @click="emit('inspect-product', item.product, item.variant?.colorSlug)"
                 >
                   <img
-                    :src="item.product.image"
-                    :alt="item.product.title"
+                    :src="getProductDisplayImage(item.product, item.variant)"
+                    :alt="
+                      item.variant
+                        ? `${item.product.title} (${item.variant.colorName})`
+                        : item.product.title
+                    "
                     class="ticket-item__img"
                   />
                   <span class="ticket-item__qty tabular-nums">×{{ item.quantity }}</span>
@@ -211,10 +221,19 @@ onUnmounted(() => {
                   <button
                     type="button"
                     class="ticket-item__title"
-                    @click="emit('inspect-product', item.product)"
+                    @click="emit('inspect-product', item.product, item.variant?.colorSlug)"
                   >
                     {{ item.product.title }}
                   </button>
+
+                  <span v-if="item.variant" class="ticket-item__color">
+                    <span
+                      class="ticket-item__color-dot"
+                      :style="{ backgroundColor: item.variant.colorHex }"
+                      aria-hidden="true"
+                    ></span>
+                    <span>{{ item.variant.colorName }}</span>
+                  </span>
 
                   <div class="ticket-item__bottom">
                     <div class="ticket-item__calc tabular-nums">
@@ -551,6 +570,28 @@ onUnmounted(() => {
 
 .ticket-item__title:hover {
   color: var(--color-5);
+}
+
+.ticket-item__color {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.12rem 0.52rem;
+  border-radius: var(--radius-pill);
+  background: var(--color-2);
+  border: 1px solid rgba(84, 40, 131, 0.12);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--color-5);
+}
+
+.ticket-item__color-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(84, 40, 131, 0.25);
+  flex-shrink: 0;
 }
 
 .ticket-item__bottom {

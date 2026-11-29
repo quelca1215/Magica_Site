@@ -92,4 +92,52 @@ describe('useCartStore', () => {
     cart.addItem(soldOut, 1)
     expect(cart.getQuantity('tenis-agotado')).toBe(0)
   })
+
+  it('tracks independent color variants of the same product with per-color stock limits', () => {
+    const cart = useCartStore()
+    const base = PRODUCTS[0]!
+    const negro = {
+      id: 'v-negro',
+      colorName: 'Negro',
+      colorSlug: 'negro',
+      colorHex: '#1F1F1F',
+      imageUrl: '/images/negro.jpg',
+      stockQuantity: 4,
+    }
+    const lila = {
+      id: 'v-lila',
+      colorName: 'Lila',
+      colorSlug: 'lila',
+      colorHex: '#C3B1E1',
+      imageUrl: '/images/lila.jpg',
+      stockQuantity: 1,
+    }
+    const rosado = {
+      id: 'v-rosado',
+      colorName: 'Rosado',
+      colorSlug: 'rosado',
+      colorHex: '#F4A6BE',
+      imageUrl: '/images/rosado.jpg',
+      stockQuantity: 0,
+    }
+    const multiColorProduct = {
+      ...base,
+      id: 'bolso-luna',
+      price: 100,
+      stockQuantity: 5,
+      variants: [negro, lila, rosado],
+    }
+
+    cart.addItem(multiColorProduct, 2, negro)
+    cart.addItem(multiColorProduct, 3, lila) // capped at 1
+    cart.addItem(multiColorProduct, 1, rosado) // blocked because stock is 0
+
+    expect(cart.distinctCount).toBe(2)
+    expect(cart.getQuantity('bolso-luna', 'negro')).toBe(2)
+    expect(cart.getQuantity('bolso-luna', 'lila')).toBe(1)
+    expect(cart.getQuantity('bolso-luna', 'rosado')).toBe(0)
+    expect(cart.totalItems).toBe(3)
+    expect(cart.subtotal).toBe(300)
+    expect(decodeURIComponent(cart.whatsappOrderUrl)).toContain('bolso-luna~negro:2,bolso-luna~lila:1')
+  })
 })

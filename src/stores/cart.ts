@@ -1,6 +1,14 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { getEffectivePrice, type CartItem, type Product } from '@/types/catalog'
+import {
+  getAvailableStock,
+  getCartItemKey,
+  getDefaultVariant,
+  getEffectivePrice,
+  type CartItem,
+  type Product,
+  type ProductVariant,
+} from '@/types/catalog'
 import {
   buildCardOnlyWhatsAppUrl,
   buildCartOrderMessage,
@@ -74,20 +82,45 @@ export const useCartStore = defineStore('cart', () => {
     toastMessage.value = null
   }
 
-  function getQuantity(productId: string): number {
-    const found = items.value.find((item) => item.product.id === productId)
-    return found ? found.quantity : 0
+  function findItemIndex(itemKeyOrProductId: string, variantSlug?: string | null): number {
+    const key = variantSlug ? getCartItemKey(itemKeyOrProductId, variantSlug) : itemKeyOrProductId
+    return items.value.findIndex(
+      (item) => getCartItemKey(item.product.id, item.variant) === key,
+    )
   }
 
-  function addItem(product: Product, quantity: number = 1) {
-    const maxStock = typeof product.stockQuantity === 'number' ? product.stockQuantity : 99
+  function getQuantity(productId: string, variantSlug?: string | null): number {
+    if (variantSlug !== undefined) {
+      const idx = findItemIndex(productId, variantSlug)
+      return idx !== -1 ? (items.value[idx]?.quantity ?? 0) : 0
+    }
+    const idx = findItemIndex(productId)
+    if (idx !== -1) {
+      return items.value[idx]?.quantity ?? 0
+    }
+    return items.value
+      .filter((item) => item.product.id === productId)
+      .reduce((sum, item) => sum + item.quantity, 0)
+  }
+
+  function addItem(product: Product, quantity: number = 1, variant?: ProductVariant | null) {
+    const resolvedVariant =
+      variant !== undefined ? variant : (getDefaultVariant(product) ?? undefined)
+    const maxStock = getAvailableStock(product, resolvedVariant)
+    const displayLabel = resolvedVariant
+      ? `${product.title} (${resolvedVariant.colorName})`
+      : product.title
+
     if (maxStock <= 0) {
-      showToast(`"${product.title}" está agotado`)
+      showToast(`"${displayLabel}" está agotado`)
       return
     }
 
     const safeQty = Math.max(1, Math.floor(quantity))
-    const existing = items.value.find((item) => item.product.id === product.id)
+    const key = getCartItemKey(product.id, resolvedVariant)
+    const existing = items.value.find(
+      (item) => getCartItemKey(item.product.id, item.variant) === key,
+    )
 
     if (existing) {
       const nextQty = Math.min(maxStock, existing.quantity + safeQty)
@@ -97,18 +130,22 @@ export const useCartStore = defineStore('cart', () => {
       }
       existing.quantity = nextQty
     } else {
-      items.value.push({ product, quantity: Math.min(maxStock, safeQty) })
+      items.value.push({
+        product,
+        quantity: Math.min(maxStock, safeQty),
+        ...(resolvedVariant ? { variant: resolvedVariant } : {}),
+      })
     }
 
     lastAddedAt.value = Date.now()
-    showToast(`"${product.title}" agregado al carrito`)
+    showToast(`"${displayLabel}" agregado al carrito`)
   }
 
-  function incrementItem(productId: string) {
-    const existing = items.value.find((item) => item.product.id === productId)
+  function incrementItem(itemKeyOrProductId: string, variantSlug?: string | null) {
+    const idx = findItemIndex(itemKeyOrProductId, variantSlug)
+    const existing = idx !== -1 ? items.value[idx] : undefined
     if (existing) {
-      const maxStock =
-        typeof existing.product.stockQuantity === 'number' ? existing.product.stockQuantity : 99
+      const maxStock = getAvailableStock(existing.product, existing.variant)
       if (existing.quantity >= maxStock) {
         showToast(`Stock máximo disponible (${maxStock} u.)`)
         return
@@ -118,8 +155,8 @@ export const useCartStore = defineStore('cart', () => {
     }
   }
 
-  function decrementItem(productId: string) {
-    const idx = items.value.findIndex((item) => item.product.id === productId)
+  function decrementItem(itemKeyOrProductId: string, variantSlug?: string | null) {
+    const idx = findItemIndex(itemKeyOrProductId, variantSlug)
     if (idx === -1) return
 
     const existing = items.value[idx]
@@ -132,8 +169,11 @@ export const useCartStore = defineStore('cart', () => {
     }
   }
 
-  function removeItem(productId: string) {
-    items.value = items.value.filter((item) => item.product.id !== productId)
+  function removeItem(itemKeyOrProductId: string, variantSlug?: string | null) {
+    const key = variantSlug ? getCartItemKey(itemKeyOrProductId, variantSlug) : itemKeyOrProductId
+    items.value = items.value.filter(
+      (item) => getCartItemKey(item.product.id, item.variant) !== key,
+    )
   }
 
   function clearCart() {
@@ -154,6 +194,7 @@ export const useCartStore = defineStore('cart', () => {
     cardSenderItems.value = source.map((entry) => ({
       product: entry.product,
       quantity: entry.quantity,
+      ...(entry.variant ? { variant: entry.variant } : {}),
     }))
     isOpen.value = false
   }
@@ -168,7 +209,15 @@ export const useCartStore = defineStore('cart', () => {
     const productMap = new Map(liveProducts.map((product) => [product.id, product]))
     items.value = items.value.map((entry) => {
       const fresh = productMap.get(entry.product.id)
-      return fresh ? { product: fresh, quantity: entry.quantity } : entry
+      if (!fresh) return entry
+      const freshVariant = entry.variant
+        ? fresh.variants?.find((v) => v.colorSlug === entry.variant?.colorSlug)
+        : undefined
+      return {
+        product: fresh,
+        quantity: entry.quantity,
+        ...(freshVariant ? { variant: freshVariant } : entry.variant ? { variant: entry.variant } : {}),
+      }
     })
   }
 

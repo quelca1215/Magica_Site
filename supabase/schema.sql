@@ -203,6 +203,35 @@ create index if not exists idx_product_images_product
   on public.product_images (product_id, position asc);
 
 -- ============================================================================
+-- 4C. TABLA: product_variants (1FN, 2FN, 3FN)
+--     Variantes opcionales de color con foto y stock independiente por producto.
+--     Todos los colores comparten el precio/oferta del producto padre.
+-- ============================================================================
+create table if not exists public.product_variants (
+  id uuid primary key default gen_random_uuid(),
+  product_id text not null references public.products(id) on delete cascade,
+  color_name text not null,
+  color_slug text not null,
+  color_hex text not null default '#542883',
+  image_url text not null,
+  stock_quantity integer not null default 0 check (stock_quantity >= 0),
+  position smallint not null default 0 check (position >= 0 and position < 50),
+  active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (product_id, color_slug)
+);
+
+create index if not exists idx_product_variants_product
+  on public.product_variants (product_id, position asc);
+
+drop trigger if exists trg_product_variants_updated_at on public.product_variants;
+create trigger trg_product_variants_updated_at
+  before update on public.product_variants
+  for each row
+  execute function public.set_updated_at();
+
+-- ============================================================================
 -- 5. VISTA DE LECTURA OPTIMIZADA (respeta RLS mediante security_invoker = true)
 -- ============================================================================
 drop view if exists public.v_catalog_products;
@@ -221,7 +250,14 @@ select
   p.short_description,
   p.full_description,
   p.price,
-  p.stock_quantity,
+  coalesce(
+    (
+      select sum(pv.stock_quantity)::integer
+      from public.product_variants pv
+      where pv.product_id = p.id and pv.active = true
+    ),
+    p.stock_quantity
+  ) as stock_quantity,
   p.image,
   coalesce(
     (
@@ -231,6 +267,25 @@ select
     ),
     array[p.image]
   ) as images,
+  coalesce(
+    (
+      select jsonb_agg(
+        jsonb_build_object(
+          'id', pv.id,
+          'color_name', pv.color_name,
+          'color_slug', pv.color_slug,
+          'color_hex', pv.color_hex,
+          'image_url', pv.image_url,
+          'stock_quantity', pv.stock_quantity,
+          'position', pv.position
+        )
+        order by pv.position asc, pv.created_at asc
+      )
+      from public.product_variants pv
+      where pv.product_id = p.id and pv.active = true
+    ),
+    '[]'::jsonb
+  ) as variants,
   p.badge,
   p.featured,
   p.active,
@@ -302,6 +357,7 @@ grant select on
   public.products,
   public.product_offers,
   public.product_images,
+  public.product_variants,
   public.v_catalog_products
 to anon, authenticated;
 
@@ -310,7 +366,8 @@ grant insert, update, delete on
   public.subcategories,
   public.products,
   public.product_offers,
-  public.product_images
+  public.product_images,
+  public.product_variants
 to authenticated;
 
 alter table public.categories enable row level security;
@@ -318,6 +375,7 @@ alter table public.subcategories enable row level security;
 alter table public.products enable row level security;
 alter table public.product_offers enable row level security;
 alter table public.product_images enable row level security;
+alter table public.product_variants enable row level security;
 
 -- categories
 drop policy if exists "Public read active categories" on public.categories;
@@ -372,6 +430,17 @@ create policy "Public read product images"
 drop policy if exists "Authenticated manage product images" on public.product_images;
 create policy "Authenticated manage product images"
   on public.product_images for all to authenticated
+  using (true) with check (true);
+
+-- product_variants
+drop policy if exists "Public read product variants" on public.product_variants;
+create policy "Public read product variants"
+  on public.product_variants for select to anon, authenticated
+  using (active = true);
+
+drop policy if exists "Authenticated manage product variants" on public.product_variants;
+create policy "Authenticated manage product variants"
+  on public.product_variants for all to authenticated
   using (true) with check (true);
 
 -- ============================================================================

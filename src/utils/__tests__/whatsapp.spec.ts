@@ -140,6 +140,34 @@ describe('whatsapp & catalog utils', () => {
     expect(parsed[0]?.quantity).toBe(2)
     expect(parsed[1]?.product.id).toBe(second.id)
     expect(parsed[1]?.quantity).toBe(1)
+
+    const negro = {
+      id: 'v1',
+      colorName: 'Negro',
+      colorSlug: 'negro',
+      colorHex: '#1F1F1F',
+      imageUrl: '/images/negro.jpg',
+      stockQuantity: 4,
+    }
+    const lila = {
+      id: 'v2',
+      colorName: 'Lila',
+      colorSlug: 'lila',
+      colorHex: '#C3B1E1',
+      imageUrl: '/images/lila.jpg',
+      stockQuantity: 1,
+    }
+    const productWithColors = { ...first, id: 'bolso-luna', variants: [negro, lila] }
+    const encodedColors = encodeOrderItemsParam([
+      { product: productWithColors, quantity: 2, variant: negro },
+      { product: productWithColors, quantity: 1, variant: lila },
+    ])
+    expect(encodedColors).toBe('bolso-luna~negro:2,bolso-luna~lila:1')
+
+    const parsedColors = parseOrderItemsParam(encodedColors, [productWithColors])
+    expect(parsedColors).toHaveLength(2)
+    expect(parsedColors[0]?.variant?.colorName).toBe('Negro')
+    expect(parsedColors[1]?.variant?.colorName).toBe('Lila')
   })
 
   it('ignores localhost when building public Open Graph share links', () => {

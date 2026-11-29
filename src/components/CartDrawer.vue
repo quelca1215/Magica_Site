@@ -4,7 +4,12 @@ import { gsap, prefersReducedMotion } from '@/composables/useGsap'
 import { resolveCategoryLabel } from '@/data/products'
 import { useCartStore } from '@/stores/cart'
 import { useCatalogStore } from '@/stores/catalog'
-import { getEffectivePrice } from '@/types/catalog'
+import {
+  getAvailableStock,
+  getCartItemKey,
+  getEffectivePrice,
+  getProductDisplayImage,
+} from '@/types/catalog'
 import { buildWhatsAppBusinessCatalogUrl, formatPrice } from '@/utils/whatsapp'
 
 const cart = useCartStore()
@@ -156,8 +161,16 @@ onUnmounted(() => {
         <template v-else>
           <div class="drawer-scroll">
             <ul class="cart-list">
-              <li v-for="item in cart.items" :key="item.product.id" class="cart-item">
-                <img :src="item.product.image" :alt="item.product.title" class="cart-item__img" />
+              <li
+                v-for="item in cart.items"
+                :key="getCartItemKey(item.product.id, item.variant)"
+                class="cart-item"
+              >
+                <img
+                  :src="getProductDisplayImage(item.product, item.variant)"
+                  :alt="item.variant ? `${item.product.title} (${item.variant.colorName})` : item.product.title"
+                  class="cart-item__img"
+                />
 
                 <div class="cart-item__info">
                   <div class="cart-item__top">
@@ -169,12 +182,20 @@ onUnmounted(() => {
                         </template>
                       </span>
                       <h3 class="cart-item__title">{{ item.product.title }}</h3>
+                      <span v-if="item.variant" class="cart-item__color">
+                        <span
+                          class="cart-item__color-dot"
+                          :style="{ backgroundColor: item.variant.colorHex }"
+                          aria-hidden="true"
+                        ></span>
+                        <span>{{ item.variant.colorName }}</span>
+                      </span>
                     </div>
                     <button
                       type="button"
                       class="cart-item__remove"
                       :aria-label="`Eliminar ${item.product.title} del carrito`"
-                      @click="cart.removeItem(item.product.id)"
+                      @click="cart.removeItem(getCartItemKey(item.product.id, item.variant))"
                     >
                       <svg
                         width="15"
@@ -200,7 +221,7 @@ onUnmounted(() => {
                         type="button"
                         class="cart-stepper__btn"
                         :aria-label="`Reducir cantidad de ${item.product.title}`"
-                        @click="cart.decrementItem(item.product.id)"
+                        @click="cart.decrementItem(getCartItemKey(item.product.id, item.variant))"
                       >
                         −
                       </button>
@@ -208,9 +229,9 @@ onUnmounted(() => {
                       <button
                         type="button"
                         class="cart-stepper__btn"
-                        :disabled="item.quantity >= item.product.stockQuantity"
+                        :disabled="item.quantity >= getAvailableStock(item.product, item.variant)"
                         :aria-label="`Aumentar cantidad de ${item.product.title}`"
-                        @click="cart.incrementItem(item.product.id)"
+                        @click="cart.incrementItem(getCartItemKey(item.product.id, item.variant))"
                       >
                         +
                       </button>
@@ -491,6 +512,28 @@ onUnmounted(() => {
 .cart-item__remove:hover {
   color: var(--color-5);
   background: var(--color-3);
+}
+
+.cart-item__color {
+  margin-top: 0.2rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--color-2);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--color-5);
+}
+
+.cart-item__color-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(84, 40, 131, 0.25);
+  flex-shrink: 0;
 }
 
 .cart-item__bottom {

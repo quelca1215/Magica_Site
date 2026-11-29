@@ -13,7 +13,7 @@ interface Props {
 const props = defineProps<Props>()
 
 const emit = defineEmits<{
-  openDetail: [product: Product]
+  openDetail: [product: Product, variantSlug?: string]
   resetFilters: []
 }>()
 
@@ -88,7 +88,7 @@ onUnmounted(() => {
       <ProductCard
         :product="product"
         :priority="index < 4"
-        @open-detail="emit('openDetail', $event)"
+        @open-detail="(product, variantSlug) => emit('openDetail', product, variantSlug)"
       />
     </div>
   </div>

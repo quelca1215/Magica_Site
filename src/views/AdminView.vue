@@ -12,7 +12,10 @@ import {
   getDiscountPercent,
   getEffectivePrice,
   getProductImages,
+  slugifyColorName,
   type Product,
+  type ProductVariant,
+  type ProductVariantInput,
 } from '@/types/catalog'
 import { slugifyProductId, uploadProductImage } from '@/utils/imageUpload'
 import { formatPrice, normalizeText } from '@/utils/whatsapp'
@@ -23,7 +26,31 @@ interface ImageSlotState {
   previewUrl: string | null
 }
 
+interface VariantRowState {
+  id?: string
+  colorName: string
+  colorHex: string
+  stockQuantity: number | string
+  existingUrl: string
+  file: File | null
+  previewUrl: string | null
+}
+
 const MAX_IMAGE_SLOTS = 3
+const COLOR_PRESETS = [
+  { name: 'Negro', hex: '#1F1F1F' },
+  { name: 'Blanco', hex: '#FFFFFF' },
+  { name: 'Crema', hex: '#F3E5D0' },
+  { name: 'Rosado', hex: '#F4A6BE' },
+  { name: 'Lila', hex: '#C3B1E1' },
+  { name: 'Morado', hex: '#542883' },
+  { name: 'Rojo', hex: '#C93847' },
+  { name: 'Celeste', hex: '#8EC5E8' },
+  { name: 'Verde', hex: '#5E9B78' },
+  { name: 'Café', hex: '#7D5438' },
+  { name: 'Dorado', hex: '#D4A84E' },
+  { name: 'Plateado', hex: '#B9C0C9' },
+] as const
 
 const router = useRouter()
 const catalog = useCatalogStore()
@@ -41,6 +68,7 @@ const feedback = ref<{ type: 'success' | 'error'; text: string } | null>(null)
 const deletingProductId = ref<string | null>(null)
 const confirmingDeleteProductId = ref<string | null>(null)
 const updatingStockId = ref<string | null>(null)
+const updatingVariantId = ref<string | null>(null)
 
 // Categorías y subcategorías
 const newCategoryName = ref('')
@@ -63,7 +91,34 @@ function createEmptySlots(): ImageSlotState[] {
   }))
 }
 
+function createEmptyVariantRow(presetIndex: number = 0): VariantRowState {
+  const preset = COLOR_PRESETS[presetIndex % COLOR_PRESETS.length] ?? COLOR_PRESETS[0]
+  return {
+    colorName: '',
+    colorHex: preset.hex,
+    stockQuantity: 1,
+    existingUrl: '',
+    file: null,
+    previewUrl: null,
+  }
+}
+
 const imageSlots = ref<ImageSlotState[]>(createEmptySlots())
+const hasColorVariants = ref(false)
+const variantRows = ref<VariantRowState[]>([])
+
+const totalVariantStock = computed(() =>
+  variantRows.value.reduce(
+    (sum, row) => sum + Math.max(0, Math.floor(Number(row.stockQuantity) || 0)),
+    0,
+  ),
+)
+
+watch(hasColorVariants, (enabled) => {
+  if (enabled && variantRows.value.length === 0) {
+    variantRows.value = [createEmptyVariantRow(0)]
+  }
+})
 
 const form = reactive<{
   id: string
@@ -209,10 +264,61 @@ function revokeAllSlotPreviews() {
       URL.revokeObjectURL(slot.previewUrl)
     }
   }
+  for (const variant of variantRows.value) {
+    if (variant.previewUrl) {
+      URL.revokeObjectURL(variant.previewUrl)
+    }
+  }
 }
 
-function getSlotDisplayUrl(slot: ImageSlotState): string {
+function getSlotDisplayUrl(slot: { existingUrl: string; previewUrl: string | null }): string {
   return slot.previewUrl || slot.existingUrl
+}
+
+function addVariantRow() {
+  variantRows.value.push(createEmptyVariantRow(variantRows.value.length))
+}
+
+function removeVariantRow(index: number) {
+  const row = variantRows.value[index]
+  if (row?.previewUrl && typeof URL !== 'undefined') {
+    URL.revokeObjectURL(row.previewUrl)
+  }
+  variantRows.value.splice(index, 1)
+}
+
+function applyPresetColor(index: number, preset: { name: string; hex: string }) {
+  const row = variantRows.value[index]
+  if (!row) return
+  row.colorHex = preset.hex
+  if (!row.colorName.trim()) {
+    row.colorName = preset.name
+  }
+}
+
+function onVariantFileSelected(index: number, event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  const row = variantRows.value[index]
+  if (!file || !row) return
+
+  if (row.previewUrl && typeof URL !== 'undefined') {
+    URL.revokeObjectURL(row.previewUrl)
+  }
+  row.file = file
+  row.previewUrl = typeof URL !== 'undefined' ? URL.createObjectURL(file) : null
+  input.value = ''
+}
+
+function clearVariantPhoto(index: number) {
+  const row = variantRows.value[index]
+  if (!row) return
+  if (row.previewUrl && typeof URL !== 'undefined') {
+    URL.revokeObjectURL(row.previewUrl)
+  }
+  row.existingUrl = ''
+  row.file = null
+  row.previewUrl = null
 }
 
 function onSlotFileSelected(slotIndex: number, event: Event) {
@@ -250,6 +356,8 @@ function openCreateModal() {
 
   revokeAllSlotPreviews()
   imageSlots.value = createEmptySlots()
+  hasColorVariants.value = false
+  variantRows.value = []
   isEditing.value = false
   form.id = ''
   form.title = ''
@@ -274,9 +382,26 @@ function openCreateModal() {
 
 function openEditModal(product: Product) {
   revokeAllSlotPreviews()
-  const existingGallery = getProductImages(product)
+  const existingGallery =
+    Array.isArray(product.images) && product.images.length > 0
+      ? product.images
+      : product.image
+        ? [product.image]
+        : []
   imageSlots.value = Array.from({ length: MAX_IMAGE_SLOTS }, (_, index) => ({
     existingUrl: existingGallery[index] ?? '',
+    file: null,
+    previewUrl: null,
+  }))
+
+  const existingVariants = product.variants ?? []
+  hasColorVariants.value = existingVariants.length > 0
+  variantRows.value = existingVariants.map((v) => ({
+    id: v.id,
+    colorName: v.colorName,
+    colorHex: v.colorHex,
+    stockQuantity: v.stockQuantity,
+    existingUrl: v.imageUrl,
     file: null,
     previewUrl: null,
   }))
@@ -302,6 +427,8 @@ function openEditModal(product: Product) {
 function closeFormModal() {
   revokeAllSlotPreviews()
   imageSlots.value = createEmptySlots()
+  hasColorVariants.value = false
+  variantRows.value = []
   isFormOpen.value = false
 }
 
@@ -377,10 +504,20 @@ async function handleSaveProduct() {
 
   const title = form.title.trim()
   const numericPrice = Number(form.price)
-  const numericStock = Math.max(0, Math.floor(Number(form.stockQuantity) || 0))
+  const activeVariants = hasColorVariants.value
+    ? variantRows.value.filter((row) => row.colorName.trim().length > 0)
+    : []
+  const numericStock = hasColorVariants.value
+    ? activeVariants.reduce(
+        (sum, row) => sum + Math.max(0, Math.floor(Number(row.stockQuantity) || 0)),
+        0,
+      )
+    : Math.max(0, Math.floor(Number(form.stockQuantity) || 0))
   const numericOffer = form.isOnSale ? Number(form.offerPrice) : null
   const shortDesc = form.shortDescription.trim()
-  const hasAnyImage = imageSlots.value.some((slot) => Boolean(slot.file || slot.existingUrl.trim()))
+  const hasAnyImage =
+    imageSlots.value.some((slot) => Boolean(slot.file || slot.existingUrl.trim())) ||
+    activeVariants.some((row) => Boolean(row.file || row.existingUrl.trim()))
 
   if (!form.categoryId) {
     showFeedback('error', 'Selecciona una categoría.')
@@ -392,6 +529,10 @@ async function handleSaveProduct() {
   }
   if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
     showFeedback('error', 'Ingresa un precio regular mayor a 0.')
+    return
+  }
+  if (hasColorVariants.value && activeVariants.length === 0) {
+    showFeedback('error', 'Agrega al menos un color con nombre o desactiva la opción de colores.')
     return
   }
   if (
@@ -409,7 +550,7 @@ async function handleSaveProduct() {
     return
   }
   if (!hasAnyImage) {
-    showFeedback('error', 'Sube al menos 1 foto del producto.')
+    showFeedback('error', 'Sube al menos 1 foto del producto (o de un color).')
     return
   }
 
@@ -423,30 +564,57 @@ async function handleSaveProduct() {
           return exists ? `${base}-${Date.now().toString().slice(-4)}` : base
         })()
 
-    const hasPendingUploads = imageSlots.value.some((slot) => Boolean(slot.file))
+    const hasPendingUploads =
+      imageSlots.value.some((slot) => Boolean(slot.file)) ||
+      activeVariants.some((row) => Boolean(row.file))
     if (hasPendingUploads) {
       isUploadingImage.value = true
     }
 
     let resolvedGallery: string[] = []
+    let resolvedVariants: ProductVariantInput[] = []
     try {
-      const resolvedSlots = await Promise.all(
-        imageSlots.value.map(async (slot, idx) => {
-          if (slot.file) {
-            return uploadProductImage(slot.file, `${productId}-${idx + 1}`)
-          }
-          return slot.existingUrl.trim()
-        }),
-      )
+      const [resolvedSlots, uploadedVariants] = await Promise.all([
+        Promise.all(
+          imageSlots.value.map(async (slot, idx) => {
+            if (slot.file) {
+              return uploadProductImage(slot.file, `${productId}-${idx + 1}`)
+            }
+            return slot.existingUrl.trim()
+          }),
+        ),
+        Promise.all(
+          activeVariants.map(async (row, idx) => {
+            const colorSlug = slugifyColorName(row.colorName)
+            const imageUrl = row.file
+              ? await uploadProductImage(row.file, `${productId}-${colorSlug}-${idx + 1}`)
+              : row.existingUrl.trim()
+            return {
+              id: row.id,
+              colorName: row.colorName.trim(),
+              colorSlug,
+              colorHex: row.colorHex || '#542883',
+              imageUrl,
+              stockQuantity: Math.max(0, Math.floor(Number(row.stockQuantity) || 0)),
+            }
+          }),
+        ),
+      ])
       resolvedGallery = resolvedSlots.filter(Boolean)
+      resolvedVariants = uploadedVariants
     } finally {
       isUploadingImage.value = false
     }
 
-    const primaryImage = resolvedGallery[0] ?? ''
+    const primaryImage = resolvedGallery[0] || resolvedVariants.find((v) => v.imageUrl)?.imageUrl || ''
     if (!primaryImage) {
       throw new Error('Debes incluir al menos una imagen válida.')
     }
+
+    const finalVariants = resolvedVariants.map((v) => ({
+      ...v,
+      imageUrl: v.imageUrl || primaryImage,
+    }))
 
     await catalog.saveProduct(
       {
@@ -460,7 +628,7 @@ async function handleSaveProduct() {
         shortDescription: shortDesc,
         fullDescription: form.fullDescription.trim() || shortDesc,
         image: primaryImage,
-        images: resolvedGallery,
+        images: resolvedGallery.length > 0 ? resolvedGallery : [primaryImage],
         badge: form.badge.trim() || undefined,
         featured: form.featured,
         active: form.active,
@@ -470,6 +638,7 @@ async function handleSaveProduct() {
         offerPrice: numericOffer,
         label: form.offerLabel.trim() || 'Oferta',
       },
+      hasColorVariants.value ? finalVariants : [],
     )
 
     closeFormModal()
@@ -498,6 +667,23 @@ async function handleAdjustStock(product: Product, delta: number) {
     showFeedback('error', error instanceof Error ? error.message : 'No se pudo actualizar stock.')
   } finally {
     updatingStockId.value = null
+  }
+}
+
+async function handleAdjustVariantStock(product: Product, variant: ProductVariant, delta: number) {
+  const nextStock = Math.max(0, variant.stockQuantity + delta)
+  if (nextStock === variant.stockQuantity || updatingVariantId.value === variant.id) return
+
+  updatingVariantId.value = variant.id
+  try {
+    await catalog.updateVariantStock(variant.id, product.id, nextStock)
+  } catch (error) {
+    showFeedback(
+      'error',
+      error instanceof Error ? error.message : 'No se pudo actualizar el stock del color.',
+    )
+  } finally {
+    updatingVariantId.value = null
   }
 }
 
@@ -881,10 +1067,66 @@ onUnmounted(() => {
                     {{ formatPrice(getEffectivePrice(product)) }}
                   </strong>
                 </div>
+
+                <!-- Stock rápido por color cuando el producto tiene variantes -->
+                <div
+                  v-if="product.variants && product.variants.length > 0"
+                  class="variant-stock-list"
+                  aria-label="Stock por color"
+                >
+                  <div
+                    v-for="variant in product.variants"
+                    :key="variant.id"
+                    class="variant-stock-pill"
+                    :class="{ 'is-zero': variant.stockQuantity <= 0 }"
+                  >
+                    <span
+                      class="variant-dot"
+                      :style="{ backgroundColor: variant.colorHex }"
+                      aria-hidden="true"
+                    ></span>
+                    <span class="variant-stock-pill__name">{{ variant.colorName }}</span>
+                    <button
+                      type="button"
+                      class="variant-step-btn"
+                      :disabled="variant.stockQuantity <= 0 || updatingVariantId === variant.id"
+                      :aria-label="`Restar 1 a ${variant.colorName}`"
+                      @click="handleAdjustVariantStock(product, variant, -1)"
+                    >
+                      −
+                    </button>
+                    <strong class="variant-stock-pill__qty tabular-nums">
+                      {{ variant.stockQuantity }}
+                    </strong>
+                    <button
+                      type="button"
+                      class="variant-step-btn"
+                      :disabled="updatingVariantId === variant.id"
+                      :aria-label="`Sumar 1 a ${variant.colorName}`"
+                      @click="handleAdjustVariantStock(product, variant, 1)"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div class="product-row__controls">
-                <div class="stock-widget" :aria-label="`Stock de ${product.title}`">
+                <div
+                  v-if="product.variants && product.variants.length > 0"
+                  class="stock-widget"
+                  :aria-label="`Stock total de ${product.title}`"
+                >
+                  <span class="stock-widget__label">Stock total</span>
+                  <strong
+                    class="stock-total-pill tabular-nums"
+                    :class="{ 'is-zero': product.stockQuantity <= 0 }"
+                  >
+                    {{ product.stockQuantity }} u.
+                  </strong>
+                </div>
+
+                <div v-else class="stock-widget" :aria-label="`Stock de ${product.title}`">
                   <span class="stock-widget__label">Stock</span>
                   <div class="stock-stepper">
                     <button
@@ -1193,7 +1435,7 @@ onUnmounted(() => {
                 />
               </div>
 
-              <div class="field">
+              <div v-if="!hasColorVariants" class="field">
                 <label for="prod-stock" class="field__label">Stock (unidades) *</label>
                 <input
                   id="prod-stock"
@@ -1205,6 +1447,124 @@ onUnmounted(() => {
                   placeholder="10"
                   class="field__input"
                 />
+              </div>
+
+              <div v-else class="field">
+                <span class="field__label">Stock total (suma de colores)</span>
+                <div class="stock-auto-box tabular-nums">
+                  {{ totalVariantStock }} {{ totalVariantStock === 1 ? 'unidad' : 'unidades' }}
+                </div>
+              </div>
+            </div>
+
+            <!-- Bloque de Variantes de Color -->
+            <div class="variants-panel">
+              <div class="variants-panel__head">
+                <label class="switch-check">
+                  <input v-model="hasColorVariants" type="checkbox" />
+                  <span>Este producto tiene colores</span>
+                </label>
+                <span v-if="hasColorVariants" class="variants-panel__hint">
+                  Foto y stock independiente por color
+                </span>
+              </div>
+
+              <div v-if="hasColorVariants" class="variants-editor">
+                <div
+                  v-for="(row, idx) in variantRows"
+                  :key="idx"
+                  class="variant-card"
+                >
+                  <div class="variant-card__photo-col">
+                    <label
+                      :for="`variant-photo-${idx}`"
+                      class="variant-photo-slot"
+                      :class="{ 'has-image': Boolean(getSlotDisplayUrl(row)) }"
+                    >
+                      <img
+                        v-if="getSlotDisplayUrl(row)"
+                        :src="getSlotDisplayUrl(row)"
+                        :alt="row.colorName || `Color ${idx + 1}`"
+                        class="variant-photo-slot__img"
+                      />
+                      <span v-else class="variant-photo-slot__empty">
+                        <span>+</span>
+                        <small>Foto</small>
+                      </span>
+                    </label>
+                    <button
+                      v-if="getSlotDisplayUrl(row)"
+                      type="button"
+                      class="variant-photo-clear"
+                      :aria-label="`Quitar foto de color ${idx + 1}`"
+                      @click="clearVariantPhoto(idx)"
+                    >
+                      ×
+                    </button>
+                    <input
+                      :id="`variant-photo-${idx}`"
+                      type="file"
+                      accept="image/*"
+                      class="sr-only"
+                      @change="onVariantFileSelected(idx, $event)"
+                    />
+                  </div>
+
+                  <div class="variant-card__fields">
+                    <div class="variant-card__top-row">
+                      <input
+                        v-model="row.colorName"
+                        type="text"
+                        required
+                        placeholder="Ej. Negro, Lila, Rosado..."
+                        class="field__input variant-input"
+                      />
+                      <label
+                        class="color-picker-wrap"
+                        title="Elegir tono exacto"
+                      >
+                        <input v-model="row.colorHex" type="color" class="color-picker-input" />
+                      </label>
+                      <input
+                        v-model="row.stockQuantity"
+                        type="number"
+                        min="0"
+                        step="1"
+                        required
+                        aria-label="Stock de este color"
+                        placeholder="0"
+                        class="field__input variant-stock-input tabular-nums"
+                      />
+                      <button
+                        v-if="variantRows.length > 1"
+                        type="button"
+                        class="variant-remove-btn"
+                        :aria-label="`Quitar color ${row.colorName || idx + 1}`"
+                        @click="removeVariantRow(idx)"
+                      >
+                        ×
+                      </button>
+                    </div>
+
+                    <div class="preset-swatches" aria-label="Colores rápidos">
+                      <button
+                        v-for="preset in COLOR_PRESETS"
+                        :key="preset.name"
+                        type="button"
+                        class="preset-swatch"
+                        :class="{ 'is-selected': row.colorHex.toLowerCase() === preset.hex.toLowerCase() }"
+                        :style="{ backgroundColor: preset.hex }"
+                        :title="preset.name"
+                        :aria-label="`Color ${preset.name}`"
+                        @click="applyPresetColor(idx, preset)"
+                      ></button>
+                    </div>
+                  </div>
+                </div>
+
+                <button type="button" class="btn-outline add-variant-btn" @click="addVariantRow">
+                  + Agregar otro color
+                </button>
               </div>
             </div>
 
@@ -2334,6 +2694,310 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
+}
+
+/* Stock rápido por color en lista de inventario */
+.variant-stock-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.35rem;
+}
+
+.variant-stock-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.16rem 0.25rem 0.16rem 0.45rem;
+  border-radius: var(--radius-pill);
+  background: var(--color-2);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.74rem;
+}
+
+.variant-stock-pill.is-zero {
+  opacity: 0.72;
+  border-color: rgba(166, 38, 57, 0.3);
+  background: rgba(166, 38, 57, 0.06);
+}
+
+.variant-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1px solid rgba(84, 40, 131, 0.28);
+  flex-shrink: 0;
+}
+
+.variant-stock-pill__name {
+  font-weight: 600;
+  color: var(--ink-primary);
+  margin-right: 0.1rem;
+}
+
+.variant-stock-pill.is-zero .variant-stock-pill__name {
+  text-decoration: line-through;
+  color: #9e2a3b;
+}
+
+.variant-step-btn {
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: var(--bg-surface);
+  color: var(--color-5);
+  font-size: 0.82rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.variant-step-btn:hover:not(:disabled) {
+  background: var(--color-3);
+}
+
+.variant-step-btn:disabled {
+  opacity: 0.35;
+}
+
+.variant-stock-pill__qty {
+  min-width: 18px;
+  text-align: center;
+  font-size: 0.76rem;
+  color: var(--ink-primary);
+}
+
+.variant-stock-pill.is-zero .variant-stock-pill__qty {
+  color: #a62639;
+}
+
+.stock-total-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 0.9rem;
+  border-radius: var(--radius-pill);
+  background: var(--color-2);
+  border: 1px solid var(--border-subtle);
+  color: var(--color-5);
+  font-size: 0.84rem;
+}
+
+.stock-total-pill.is-zero {
+  color: #a62639;
+  border-color: rgba(166, 38, 57, 0.3);
+}
+
+/* Editor de variantes de color en el modal */
+.stock-auto-box {
+  height: 44px;
+  padding: 0 0.9rem;
+  border-radius: 14px;
+  border: 1px dashed var(--color-4);
+  background: rgba(195, 177, 225, 0.14);
+  color: var(--color-5);
+  font-size: 0.88rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+}
+
+.variants-panel {
+  padding: 0.95rem 1.05rem;
+  border-radius: 18px;
+  background: rgba(195, 177, 225, 0.14);
+  border: 1px solid rgba(195, 177, 225, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.variants-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.variants-panel__hint {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.variants-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.variant-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.7rem;
+  border-radius: 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.variant-card__photo-col {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.variant-photo-slot {
+  width: 66px;
+  height: 66px;
+  border-radius: 14px;
+  border: 1.5px dashed var(--color-4);
+  background: var(--color-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.variant-photo-slot.has-image {
+  border-style: solid;
+  border-color: var(--border-subtle);
+}
+
+.variant-photo-slot__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.variant-photo-slot__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: var(--color-5);
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.variant-photo-slot__empty small {
+  font-size: 0.65rem;
+  font-weight: 600;
+}
+
+.variant-photo-clear {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(84, 40, 131, 0.9);
+  color: #ffffff;
+  font-size: 0.85rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.variant-card__fields {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.variant-card__top-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.variant-input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 0.75rem;
+  font-size: 0.85rem;
+}
+
+.color-picker-wrap {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: 11px;
+  border: 1px solid var(--border-subtle);
+  padding: 3px;
+  background: var(--bg-surface);
+  cursor: pointer;
+  display: inline-flex;
+}
+
+.color-picker-input {
+  width: 100%;
+  height: 100%;
+  border: none;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.variant-stock-input {
+  width: 68px;
+  flex-shrink: 0;
+  height: 38px;
+  padding: 0 0.55rem;
+  text-align: center;
+  font-size: 0.85rem;
+}
+
+.variant-remove-btn {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: rgba(166, 38, 57, 0.1);
+  color: #a62639;
+  font-size: 1rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.preset-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.preset-swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(84, 40, 131, 0.22);
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.preset-swatch:hover {
+  transform: scale(1.14);
+}
+
+.preset-swatch.is-selected {
+  box-shadow:
+    0 0 0 2px #ffffff,
+    0 0 0 3.5px var(--color-5);
+}
+
+.add-variant-btn {
+  align-self: flex-start;
+  height: 38px;
+  font-size: 0.82rem;
 }
 
 .offer-pct-pill {

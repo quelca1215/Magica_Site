@@ -5,20 +5,25 @@ import { resolveCategoryLabel } from '@/data/products'
 import { useCartStore } from '@/stores/cart'
 import { useCatalogStore } from '@/stores/catalog'
 import {
+  getAvailableStock,
+  getDefaultVariant,
   getDiscountPercent,
   getEffectivePrice,
   getProductImages,
   type Product,
+  type ProductVariant,
 } from '@/types/catalog'
 import { buildCardOnlyWhatsAppUrl, formatPrice } from '@/utils/whatsapp'
 
 interface Props {
   product: Product | null
   initialQuantity?: number
+  initialVariantSlug?: string | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
   initialQuantity: 1,
+  initialVariantSlug: null,
 })
 
 const emit = defineEmits<{
@@ -29,19 +34,44 @@ const cart = useCartStore()
 const catalog = useCatalogStore()
 const quantity = ref(1)
 const activeImageIdx = ref(0)
+const selectedVariantSlug = ref<string | null>(null)
 const panelRef = ref<HTMLElement | null>(null)
 let modalCtx: gsap.Context | undefined
+
+const variants = computed<ProductVariant[]>(() => props.product?.variants ?? [])
+const selectedVariant = computed<ProductVariant | null>(() => {
+  if (!props.product || variants.value.length === 0) return null
+  return (
+    variants.value.find((v) => v.colorSlug === selectedVariantSlug.value) ??
+    getDefaultVariant(props.product)
+  )
+})
 
 const categoryLabel = computed(() =>
   props.product ? resolveCategoryLabel(props.product, catalog.categories) : null,
 )
-const productImages = computed(() => (props.product ? getProductImages(props.product) : []))
+const productImages = computed(() =>
+  props.product ? getProductImages(props.product, selectedVariant.value) : [],
+)
 const activeImageUrl = computed(
   () => productImages.value[activeImageIdx.value] ?? props.product?.image ?? '',
 )
 const effectivePrice = computed(() => (props.product ? getEffectivePrice(props.product) : 0))
 const discountPercent = computed(() => (props.product ? getDiscountPercent(props.product) : null))
-const isOutOfStock = computed(() => (props.product ? props.product.stockQuantity <= 0 : false))
+const activeStock = computed(() =>
+  props.product ? getAvailableStock(props.product, selectedVariant.value) : 0,
+)
+const isOutOfStock = computed(() => activeStock.value <= 0)
+
+function selectVariant(variant: ProductVariant) {
+  selectedVariantSlug.value = variant.colorSlug
+  activeImageIdx.value = 0
+  if (variant.stockQuantity > 0) {
+    quantity.value = Math.min(variant.stockQuantity, Math.max(1, quantity.value))
+  } else {
+    quantity.value = 1
+  }
+}
 
 function selectImage(idx: number) {
   if (productImages.value.length === 0) return
@@ -51,12 +81,18 @@ function selectImage(idx: number) {
 
 const directCardWhatsAppUrl = computed(() => {
   if (!props.product) return '#'
-  return buildCardOnlyWhatsAppUrl([{ product: props.product, quantity: quantity.value }])
+  return buildCardOnlyWhatsAppUrl([
+    {
+      product: props.product,
+      quantity: quantity.value,
+      ...(selectedVariant.value ? { variant: selectedVariant.value } : {}),
+    },
+  ])
 })
 
 function addAndClose() {
-  if (!props.product) return
-  cart.addItem(props.product, quantity.value)
+  if (!props.product || isOutOfStock.value) return
+  cart.addItem(props.product, quantity.value, selectedVariant.value)
   emit('close')
 }
 
@@ -74,7 +110,13 @@ watch(
     }
 
     if (current) {
-      const maxStock = Math.max(1, current.stockQuantity || 1)
+      const requested = props.initialVariantSlug
+        ? current.variants?.find((v) => v.colorSlug === props.initialVariantSlug)
+        : null
+      const initialVariant = requested ?? getDefaultVariant(current)
+      selectedVariantSlug.value = initialVariant?.colorSlug ?? null
+
+      const maxStock = Math.max(1, getAvailableStock(current, initialVariant) || 1)
       quantity.value = Math.min(maxStock, Math.max(1, props.initialQuantity || 1))
       activeImageIdx.value = 0
       await nextTick()
@@ -221,11 +263,56 @@ onUnmounted(() => {
               </p>
             </div>
 
+            <!-- Selector de colores en el modal -->
+            <div v-if="variants.length > 0" class="modal-variants">
+              <div class="modal-variants__head">
+                <span class="modal-variants__label">Color</span>
+                <strong
+                  v-if="selectedVariant"
+                  class="modal-variants__selected"
+                  :class="{ 'is-soldout': isOutOfStock }"
+                >
+                  {{ selectedVariant.colorName }}
+                  <template v-if="isOutOfStock"> · Agotado</template>
+                </strong>
+              </div>
+
+              <div class="modal-variants__list" role="radiogroup" aria-label="Elegir color">
+                <button
+                  v-for="variant in variants"
+                  :key="variant.id"
+                  type="button"
+                  role="radio"
+                  class="variant-pill"
+                  :class="{
+                    'is-active': selectedVariant?.colorSlug === variant.colorSlug,
+                    'is-soldout': variant.stockQuantity <= 0,
+                  }"
+                  :aria-checked="selectedVariant?.colorSlug === variant.colorSlug"
+                  @click="selectVariant(variant)"
+                >
+                  <span
+                    class="variant-pill__dot"
+                    :style="{ backgroundColor: variant.colorHex }"
+                    aria-hidden="true"
+                  ></span>
+                  <span class="variant-pill__name">{{ variant.colorName }}</span>
+                  <span class="variant-pill__stock tabular-nums">
+                    {{ variant.stockQuantity > 0 ? variant.stockQuantity : 'Agotado' }}
+                  </span>
+                </button>
+              </div>
+            </div>
+
             <p class="modal-stock tabular-nums" :class="{ 'is-empty': isOutOfStock }">
               {{
                 isOutOfStock
-                  ? 'Producto actualmente agotado'
-                  : `Stock disponible: ${product.stockQuantity} ${product.stockQuantity === 1 ? 'unidad' : 'unidades'}`
+                  ? selectedVariant
+                    ? `Color ${selectedVariant.colorName} actualmente agotado`
+                    : 'Producto actualmente agotado'
+                  : selectedVariant
+                    ? `Disponible en ${selectedVariant.colorName}: ${activeStock} ${activeStock === 1 ? 'unidad' : 'unidades'}`
+                    : `Stock disponible: ${activeStock} ${activeStock === 1 ? 'unidad' : 'unidades'}`
               }}
             </p>
 
@@ -246,9 +333,9 @@ onUnmounted(() => {
                 <button
                   type="button"
                   class="qty-picker__btn"
-                  :disabled="quantity >= product.stockQuantity"
+                  :disabled="quantity >= activeStock"
                   aria-label="Aumentar cantidad"
-                  @click="quantity = Math.min(product.stockQuantity, quantity + 1)"
+                  @click="quantity = Math.min(activeStock, quantity + 1)"
                 >
                   +
                 </button>
@@ -262,7 +349,13 @@ onUnmounted(() => {
                 :disabled="isOutOfStock"
                 @click="addAndClose"
               >
-                <template v-if="isOutOfStock">Producto agotado</template>
+                <template v-if="isOutOfStock">
+                  {{
+                    selectedVariant
+                      ? `Agotado en ${selectedVariant.colorName}`
+                      : 'Producto agotado'
+                  }}
+                </template>
                 <template v-else>
                   <span>Agregar al carrito</span>
                   <span class="modal-btn-primary__dot" aria-hidden="true">·</span>
@@ -541,6 +634,114 @@ onUnmounted(() => {
   font-size: 0.82rem;
   font-weight: 600;
   color: var(--ink-secondary);
+}
+
+.modal-variants {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 16px;
+  background: var(--color-2);
+  border: 1px solid var(--border-subtle);
+}
+
+.modal-variants__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+}
+
+.modal-variants__label {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+}
+
+.modal-variants__selected {
+  color: var(--color-5);
+  font-weight: 700;
+}
+
+.modal-variants__selected.is-soldout {
+  color: #a62639;
+}
+
+.modal-variants__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.variant-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  height: 34px;
+  padding: 0 0.72rem;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  transition:
+    border-color 0.18s ease,
+    background-color 0.18s ease,
+    transform 0.15s ease;
+}
+
+.variant-pill:hover {
+  border-color: var(--color-4);
+}
+
+.variant-pill.is-active {
+  border-color: var(--color-5);
+  background: rgba(84, 40, 131, 0.08);
+  color: var(--color-5);
+}
+
+.variant-pill.is-soldout {
+  opacity: 0.62;
+  border-style: dashed;
+}
+
+.variant-pill.is-soldout .variant-pill__name {
+  text-decoration: line-through;
+  color: #9e2a3b;
+}
+
+.variant-pill__dot {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(84, 40, 131, 0.28);
+  flex-shrink: 0;
+}
+
+.variant-pill.is-soldout .variant-pill__dot::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  margin: auto;
+  width: 16px;
+  height: 1.8px;
+  background: #a62639;
+  transform: rotate(-45deg);
+}
+
+.variant-pill__stock {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.variant-pill.is-soldout .variant-pill__stock {
+  color: #a62639;
 }
 
 .modal-stock.is-empty {

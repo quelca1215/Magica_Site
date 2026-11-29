@@ -29,6 +29,7 @@ const onlyOffers = ref(false)
 const sortBy = ref<SortOption>('featured')
 const selectedProduct = ref<Product | null>(null)
 const selectedProductQty = ref(1)
+const selectedProductVariantSlug = ref<string | null>(null)
 const sharedOrderItems = ref<CartItem[]>([])
 const sharedOrderCustomer = ref('')
 const sharedOrderMissingCount = ref(0)
@@ -45,6 +46,7 @@ function extractIncomingShareLink(): {
   kind: 'product' | 'order'
   productId?: string
   qty?: number
+  colorSlug?: string
   rawItems?: string
   customerName: string
 } | null {
@@ -60,7 +62,8 @@ function extractIncomingShareLink(): {
   if (productId) {
     const qtyParam = Number(params.get('qty'))
     const qty = Number.isFinite(qtyParam) && qtyParam > 0 ? Math.min(99, Math.floor(qtyParam)) : 1
-    return { kind: 'product', productId, qty, customerName }
+    const colorSlug = params.get('color')?.trim() || undefined
+    return { kind: 'product', productId, qty, colorSlug, customerName }
   }
 
   // Ruta /pedido?items=... o query ?pedido=...
@@ -79,6 +82,7 @@ function clearShareQueryParams() {
   const hadShareParams =
     url.searchParams.has('producto') ||
     url.searchParams.has('qty') ||
+    url.searchParams.has('color') ||
     url.searchParams.has('pedido') ||
     url.searchParams.has('items') ||
     url.searchParams.has('cliente')
@@ -87,6 +91,7 @@ function clearShareQueryParams() {
 
   url.searchParams.delete('producto')
   url.searchParams.delete('qty')
+  url.searchParams.delete('color')
   url.searchParams.delete('pedido')
   url.searchParams.delete('items')
   url.searchParams.delete('cliente')
@@ -94,14 +99,16 @@ function clearShareQueryParams() {
   window.history.replaceState({}, '', `${cleanPath}${url.search}${url.hash}`)
 }
 
-function handleOpenDetail(product: Product) {
+function handleOpenDetail(product: Product, variantSlug?: string) {
   selectedProductQty.value = 1
+  selectedProductVariantSlug.value = variantSlug ?? null
   selectedProduct.value = product
 }
 
 function handleCloseDetail() {
   selectedProduct.value = null
   selectedProductQty.value = 1
+  selectedProductVariantSlug.value = null
 }
 
 function handleCloseSharedOrder() {
@@ -124,7 +131,16 @@ function applyDeepLinkFromUrl(isFinalLoad: boolean): boolean {
   if (incoming.kind === 'product' && incoming.productId) {
     const product = catalog.productMap[incoming.productId]
     if (product) {
-      sharedOrderItems.value = [{ product, quantity: incoming.qty ?? 1 }]
+      const matchedVariant = incoming.colorSlug
+        ? product.variants?.find((v) => v.colorSlug === incoming.colorSlug)
+        : undefined
+      sharedOrderItems.value = [
+        {
+          product,
+          quantity: incoming.qty ?? 1,
+          ...(matchedVariant ? { variant: matchedVariant } : {}),
+        },
+      ]
       sharedOrderCustomer.value = incoming.customerName
       sharedOrderMissingCount.value = 0
       isLoadingSharedOrder.value = false
@@ -346,6 +362,7 @@ function resetFilters() {
     <ProductDetailModal
       :product="selectedProduct"
       :initial-quantity="selectedProductQty"
+      :initial-variant-slug="selectedProductVariantSlug"
       @close="handleCloseDetail"
     />
 

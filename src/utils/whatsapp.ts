@@ -1,5 +1,11 @@
 import { storeConfig } from '@/config/store'
-import { getEffectivePrice, type CartItem, type Product } from '@/types/catalog'
+import {
+  getCartItemKey,
+  getEffectivePrice,
+  type CartItem,
+  type Product,
+  type ProductVariant,
+} from '@/types/catalog'
 
 const LOCALHOST_PATTERN = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(\/|$)/i
 
@@ -92,7 +98,10 @@ export function resolveProductImageUrl(imagePath: string, baseUrl?: string): str
 export function encodeOrderItemsParam(items: CartItem[]): string {
   return items
     .filter((item) => item.quantity > 0)
-    .map((item) => `${item.product.id}:${Math.max(1, Math.floor(item.quantity))}`)
+    .map(
+      (item) =>
+        `${getCartItemKey(item.product.id, item.variant)}:${Math.max(1, Math.floor(item.quantity))}`,
+    )
     .join(',')
 }
 
@@ -104,12 +113,21 @@ export function parseOrderItemsParam(raw: string, products: Product[]): CartItem
   const parsed: CartItem[] = []
 
   for (const segment of trimmed.split(',')) {
-    const [rawId, rawQty] = segment.split(':')
+    const [rawKey, rawQty] = segment.split(':')
+    const [rawId, rawColorSlug] = (rawKey ?? '').split('~')
     const id = (rawId ?? '').trim()
+    const colorSlug = (rawColorSlug ?? '').trim()
     const product = productMap.get(id)
     if (!product) continue
     const qty = Math.max(1, Math.min(99, Math.floor(Number(rawQty) || 1)))
-    parsed.push({ product, quantity: qty })
+    const variant = colorSlug
+      ? product.variants?.find((v) => v.colorSlug === colorSlug)
+      : undefined
+    parsed.push({
+      product,
+      quantity: qty,
+      ...(variant ? { variant } : {}),
+    })
   }
 
   return parsed
@@ -119,12 +137,16 @@ export function buildProductShareUrl(
   productId: string,
   quantity: number = 1,
   baseUrl?: string,
+  variantSlug?: string | null,
 ): string | null {
   const origin = resolvePublicSiteUrl(baseUrl)
   if (!origin) return null
   const safeQty = Math.max(1, Math.floor(quantity))
-  const suffix = safeQty > 1 ? `?qty=${safeQty}` : ''
-  return `${origin}/p/${encodeURIComponent(productId)}${suffix}`
+  const params = new URLSearchParams()
+  if (safeQty > 1) params.set('qty', String(safeQty))
+  if (variantSlug?.trim()) params.set('color', variantSlug.trim())
+  const query = params.toString()
+  return `${origin}/p/${encodeURIComponent(productId)}${query ? `?${query}` : ''}`
 }
 
 export function buildOrderShareUrl(
@@ -135,7 +157,17 @@ export function buildOrderShareUrl(
   if (items.length === 0) return null
 
   if (items.length === 1 && items[0]) {
-    return buildProductShareUrl(items[0].product.id, items[0].quantity, baseUrl)
+    const singleUrl = buildProductShareUrl(
+      items[0].product.id,
+      items[0].quantity,
+      baseUrl,
+      items[0].variant?.colorSlug,
+    )
+    if (!singleUrl) return null
+    const trimmedName = options?.customerName?.trim()
+    if (!trimmedName) return singleUrl
+    const sep = singleUrl.includes('?') ? '&' : '?'
+    return `${singleUrl}${sep}cliente=${encodeURIComponent(trimmedName)}`
   }
 
   const origin = resolvePublicSiteUrl(baseUrl)
@@ -182,11 +214,12 @@ export function buildSingleProductMessage(
   quantity: number = 1,
   customerName?: string,
   baseUrl?: string,
+  variant?: ProductVariant | null,
 ): string {
   const safeQty = Math.max(1, Math.floor(quantity))
   const unitPrice = getEffectivePrice(product)
   const total = unitPrice * safeQty
-  const shareUrl = buildProductShareUrl(product.id, safeQty, baseUrl)
+  const shareUrl = buildProductShareUrl(product.id, safeQty, baseUrl, variant?.colorSlug)
 
   const lines: string[] = []
 
@@ -195,10 +228,11 @@ export function buildSingleProductMessage(
   }
 
   const offerTag = product.isOnSale ? ' _(Oferta)_' : ''
+  const colorSuffix = variant ? ` (${variant.colorName})` : ''
   lines.push(
     `*${storeConfig.brandName} · Pedido*`,
     '────────────────────',
-    `• *${safeQty}x ${product.title}*${offerTag}`,
+    `• *${safeQty}x ${product.title}${colorSuffix}*${offerTag}`,
     `  ${formatPrice(unitPrice)} c/u — Subtotal: *${formatPrice(total)}*`,
     '────────────────────',
     `*Total estimado:* *${formatPrice(total)}*`,
@@ -230,6 +264,7 @@ export function buildCartOrderMessage(
         onlyItem.quantity,
         options?.customerName,
         options?.baseUrl,
+        onlyItem.variant,
       )
       const trimmedNote = options?.note?.trim()
       if (!trimmedNote) {
@@ -252,7 +287,8 @@ export function buildCartOrderMessage(
     const unitPrice = getEffectivePrice(item.product)
     const lineTotal = unitPrice * item.quantity
     const offerTag = item.product.isOnSale ? ' _(Oferta)_' : ''
-    lines.push(`• *${item.quantity}x ${item.product.title}*${offerTag}`)
+    const colorSuffix = item.variant ? ` (${item.variant.colorName})` : ''
+    lines.push(`• *${item.quantity}x ${item.product.title}${colorSuffix}*${offerTag}`)
     lines.push(`  ${formatPrice(unitPrice)} c/u — Subtotal: *${formatPrice(lineTotal)}*`)
   }
 

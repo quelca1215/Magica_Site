@@ -6,11 +6,14 @@ import {
   PRODUCTS as STATIC_PRODUCTS,
 } from '@/data/products'
 import { isSupabaseConfigured, supabase } from '@/lib/supabase'
-import type {
-  CategoryDefinition,
-  Product,
-  ProductOfferInput,
-  SubcategoryDefinition,
+import {
+  slugifyColorName,
+  type CategoryDefinition,
+  type Product,
+  type ProductOfferInput,
+  type ProductVariant,
+  type ProductVariantInput,
+  type SubcategoryDefinition,
 } from '@/types/catalog'
 import { slugifyProductId } from '@/utils/imageUpload'
 
@@ -33,6 +36,16 @@ interface SubcategoryRow {
   active: boolean
 }
 
+interface RawVariantJson {
+  id?: string
+  color_name?: string
+  color_slug?: string
+  color_hex?: string
+  image_url?: string
+  stock_quantity?: number
+  position?: number
+}
+
 interface CatalogProductViewRow {
   id: string
   category_id: string
@@ -48,6 +61,7 @@ interface CatalogProductViewRow {
   stock_quantity: number
   image: string
   images?: string[] | null
+  variants?: RawVariantJson[] | null
   badge: string | null
   featured: boolean
   active: boolean
@@ -93,6 +107,25 @@ function mapViewRowToProduct(row: CatalogProductViewRow): Product {
     : []
   const gallery = parsedImages.length > 0 ? parsedImages : [row.image]
 
+  const parsedVariants: ProductVariant[] = Array.isArray(row.variants)
+    ? row.variants
+        .filter((v): v is RawVariantJson => Boolean(v && typeof v === 'object' && v.color_name))
+        .map((v, index) => ({
+          id: String(v.id || `${row.id}-${v.color_slug || index}`),
+          colorName: String(v.color_name || '').trim(),
+          colorSlug: String(v.color_slug || slugifyColorName(String(v.color_name || ''))).trim(),
+          colorHex: String(v.color_hex || '#542883').trim(),
+          imageUrl: String(v.image_url || '').trim() || gallery[0] || row.image,
+          stockQuantity: Math.max(0, Math.floor(Number(v.stock_quantity) || 0)),
+          position: typeof v.position === 'number' ? v.position : index,
+        }))
+    : []
+
+  const totalStock =
+    parsedVariants.length > 0
+      ? parsedVariants.reduce((sum, v) => sum + v.stockQuantity, 0)
+      : Math.max(0, Number(row.stock_quantity) || 0)
+
   return {
     id: row.id,
     title: row.title,
@@ -109,9 +142,10 @@ function mapViewRowToProduct(row: CatalogProductViewRow): Product {
     isOnSale,
     offerLabel: isOnSale ? row.offer_label || 'Oferta' : null,
     discountPercent: isOnSale ? row.discount_percent : null,
-    stockQuantity: Math.max(0, Number(row.stock_quantity) || 0),
+    stockQuantity: totalStock,
     image: gallery[0] ?? row.image,
     images: gallery,
+    variants: parsedVariants.length > 0 ? parsedVariants : undefined,
     badge: row.badge || undefined,
     featured: Boolean(row.featured),
     active: row.active !== false,
@@ -345,15 +379,34 @@ export const useCatalogStore = defineStore('catalog', () => {
     await Promise.all([fetchAdminProducts(), fetchPublicProducts(true)])
   }
 
-  async function saveProduct(product: Product, offer?: ProductOfferInput) {
+  async function saveProduct(
+    product: Product,
+    offer?: ProductOfferInput,
+    variants?: ProductVariantInput[],
+  ) {
     if (!supabase) throw new Error('Supabase no está configurado.')
 
     const categoryId = product.categoryId || product.type
     const gallery = Array.isArray(product.images)
       ? product.images.map((url) => url.trim()).filter(Boolean)
       : []
-    const primaryImage = gallery[0] || product.image.trim()
+    const cleanedVariants = Array.isArray(variants)
+      ? variants
+          .map((v) => ({
+            colorName: v.colorName.trim(),
+            colorHex: v.colorHex?.trim() || '#542883',
+            imageUrl: v.imageUrl?.trim() || '',
+            stockQuantity: Math.max(0, Math.floor(Number(v.stockQuantity) || 0)),
+          }))
+          .filter((v) => v.colorName.length > 0)
+      : []
+
+    const primaryImage = gallery[0] || product.image.trim() || cleanedVariants[0]?.imageUrl || ''
     const normalizedGallery = gallery.length > 0 ? gallery : primaryImage ? [primaryImage] : []
+    const computedStock =
+      cleanedVariants.length > 0
+        ? cleanedVariants.reduce((sum, v) => sum + v.stockQuantity, 0)
+        : Math.max(0, Math.floor(Number(product.stockQuantity) || 0))
 
     const row = {
       id: product.id,
@@ -363,7 +416,7 @@ export const useCatalogStore = defineStore('catalog', () => {
       short_description: product.shortDescription.trim(),
       full_description: (product.fullDescription || product.shortDescription).trim(),
       price: Number(product.price) || 0,
-      stock_quantity: Math.max(0, Math.floor(Number(product.stockQuantity) || 0)),
+      stock_quantity: computedStock,
       image: primaryImage,
       badge: product.badge?.trim() || null,
       featured: Boolean(product.featured),
@@ -395,6 +448,48 @@ export const useCatalogStore = defineStore('catalog', () => {
       }))
       const { error: insertImgError } = await supabase.from('product_images').insert(imageRows)
       if (insertImgError) throw insertImgError
+    }
+
+    // Sincronizar tabla 3FN product_variants (colores opcionales)
+    if (variants !== undefined) {
+      const { error: clearVarError } = await supabase
+        .from('product_variants')
+        .delete()
+        .eq('product_id', product.id)
+
+      if (clearVarError && clearVarError.code !== '42P01') {
+        throw clearVarError
+      }
+
+      if (!clearVarError && cleanedVariants.length > 0) {
+        const usedSlugs = new Set<string>()
+        const variantRows = cleanedVariants.map((v, position) => {
+          const baseSlug = slugifyColorName(v.colorName)
+          let slug = baseSlug
+          let suffix = 2
+          while (usedSlugs.has(slug)) {
+            slug = `${baseSlug}-${suffix}`
+            suffix += 1
+          }
+          usedSlugs.add(slug)
+
+          return {
+            product_id: product.id,
+            color_name: v.colorName,
+            color_slug: slug,
+            color_hex: v.colorHex,
+            image_url: v.imageUrl || primaryImage,
+            stock_quantity: v.stockQuantity,
+            position,
+            active: true,
+          }
+        })
+
+        const { error: insertVarError } = await supabase
+          .from('product_variants')
+          .insert(variantRows)
+        if (insertVarError) throw insertVarError
+      }
     }
 
     if (offer) {
@@ -433,6 +528,34 @@ export const useCatalogStore = defineStore('catalog', () => {
       .eq('id', productId)
 
     if (error) throw error
+    await Promise.all([fetchAdminProducts(), fetchPublicProducts(true)])
+  }
+
+  async function updateVariantStock(variantId: string, productId: string, stockQuantity: number) {
+    if (!supabase) throw new Error('Supabase no está configurado.')
+    const safeStock = Math.max(0, Math.floor(stockQuantity))
+
+    const { error } = await supabase
+      .from('product_variants')
+      .update({ stock_quantity: safeStock })
+      .eq('id', variantId)
+
+    if (error) throw error
+
+    const { data: siblings } = await supabase
+      .from('product_variants')
+      .select('stock_quantity')
+      .eq('product_id', productId)
+      .eq('active', true)
+
+    if (Array.isArray(siblings)) {
+      const total = siblings.reduce(
+        (sum, row) => sum + Math.max(0, Number((row as { stock_quantity?: number }).stock_quantity) || 0),
+        0,
+      )
+      await supabase.from('products').update({ stock_quantity: total }).eq('id', productId)
+    }
+
     await Promise.all([fetchAdminProducts(), fetchPublicProducts(true)])
   }
 
@@ -477,6 +600,7 @@ export const useCatalogStore = defineStore('catalog', () => {
     deleteSubcategory,
     saveProduct,
     updateProductStock,
+    updateVariantStock,
     toggleProductActive,
     deleteProduct,
   }
