@@ -30,6 +30,7 @@ const sortBy = ref<SortOption>('featured')
 const selectedProduct = ref<Product | null>(null)
 const selectedProductQty = ref(1)
 const selectedProductVariantSlug = ref<string | null>(null)
+const isInspectingQuoteItem = ref(false)
 const sharedOrderItems = ref<CartItem[]>([])
 const sharedOrderCustomer = ref('')
 const sharedOrderMissingCount = ref(0)
@@ -102,6 +103,14 @@ function clearShareQueryParams() {
 function handleOpenDetail(product: Product, variantSlug?: string) {
   selectedProductQty.value = 1
   selectedProductVariantSlug.value = variantSlug ?? null
+  isInspectingQuoteItem.value = false
+  selectedProduct.value = product
+}
+
+function handleInspectQuoteItem(product: Product, variantSlug?: string) {
+  selectedProductQty.value = 1
+  selectedProductVariantSlug.value = variantSlug ?? null
+  isInspectingQuoteItem.value = true
   selectedProduct.value = product
 }
 
@@ -109,6 +118,7 @@ function handleCloseDetail() {
   selectedProduct.value = null
   selectedProductQty.value = 1
   selectedProductVariantSlug.value = null
+  isInspectingQuoteItem.value = false
 }
 
 function handleCloseSharedOrder() {
@@ -363,6 +373,7 @@ function resetFilters() {
       :product="selectedProduct"
       :initial-quantity="selectedProductQty"
       :initial-variant-slug="selectedProductVariantSlug"
+      :readonly="isInspectingQuoteItem"
       @close="handleCloseDetail"
     />
 
@@ -372,7 +383,7 @@ function resetFilters() {
       :is-loading="isLoadingSharedOrder"
       :missing-count="sharedOrderMissingCount"
       @close="handleCloseSharedOrder"
-      @inspect-product="handleOpenDetail"
+      @inspect-product="handleInspectQuoteItem"
     />
   </div>
 </template>

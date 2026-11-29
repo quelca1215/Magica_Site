@@ -19,16 +19,23 @@ interface Props {
   product: Product | null
   initialQuantity?: number
   initialVariantSlug?: string | null
+  readonly?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
   initialQuantity: 1,
   initialVariantSlug: null,
+  readonly: false,
 })
 
 const emit = defineEmits<{
   close: []
 }>()
+
+interface GallerySlide {
+  url: string
+  variant: ProductVariant | null
+}
 
 const cart = useCartStore()
 const catalog = useCatalogStore()
@@ -50,11 +57,35 @@ const selectedVariant = computed<ProductVariant | null>(() => {
 const categoryLabel = computed(() =>
   props.product ? resolveCategoryLabel(props.product, catalog.categories) : null,
 )
-const productImages = computed(() =>
-  props.product ? getProductImages(props.product, selectedVariant.value) : [],
+
+const gallerySlides = computed<GallerySlide[]>(() => {
+  if (!props.product) return []
+
+  if (variants.value.length > 0) {
+    const slides: GallerySlide[] = variants.value.map((variant) => ({
+      url: variant.imageUrl?.trim() || props.product!.image,
+      variant,
+    }))
+    const seenUrls = new Set(slides.map((s) => s.url))
+    const rawExtra = Array.isArray(props.product.images) ? props.product.images : []
+    for (const rawUrl of rawExtra) {
+      const clean = rawUrl?.trim()
+      if (clean && !seenUrls.has(clean)) {
+        seenUrls.add(clean)
+        slides.push({ url: clean, variant: null })
+      }
+    }
+    return slides
+  }
+
+  return getProductImages(props.product).map((url) => ({ url, variant: null }))
+})
+
+const activeSlide = computed<GallerySlide | null>(
+  () => gallerySlides.value[activeImageIdx.value] ?? null,
 )
 const activeImageUrl = computed(
-  () => productImages.value[activeImageIdx.value] ?? props.product?.image ?? '',
+  () => activeSlide.value?.url ?? props.product?.image ?? '',
 )
 const effectivePrice = computed(() => (props.product ? getEffectivePrice(props.product) : 0))
 const discountPercent = computed(() => (props.product ? getDiscountPercent(props.product) : null))
@@ -63,9 +94,7 @@ const activeStock = computed(() =>
 )
 const isOutOfStock = computed(() => activeStock.value <= 0)
 
-function selectVariant(variant: ProductVariant) {
-  selectedVariantSlug.value = variant.colorSlug
-  activeImageIdx.value = 0
+function syncQuantityToVariant(variant: ProductVariant) {
   if (variant.stockQuantity > 0) {
     quantity.value = Math.min(variant.stockQuantity, Math.max(1, quantity.value))
   } else {
@@ -73,10 +102,27 @@ function selectVariant(variant: ProductVariant) {
   }
 }
 
+function selectVariant(variant: ProductVariant) {
+  selectedVariantSlug.value = variant.colorSlug
+  const slideIdx = gallerySlides.value.findIndex(
+    (slide) => slide.variant?.colorSlug === variant.colorSlug,
+  )
+  if (slideIdx !== -1) {
+    activeImageIdx.value = slideIdx
+  }
+  syncQuantityToVariant(variant)
+}
+
 function selectImage(idx: number) {
-  if (productImages.value.length === 0) return
-  activeImageIdx.value =
-    (idx + productImages.value.length) % productImages.value.length
+  if (gallerySlides.value.length === 0) return
+  const nextIdx = (idx + gallerySlides.value.length) % gallerySlides.value.length
+  activeImageIdx.value = nextIdx
+
+  const slide = gallerySlides.value[nextIdx]
+  if (slide?.variant) {
+    selectedVariantSlug.value = slide.variant.colorSlug
+    syncQuantityToVariant(slide.variant)
+  }
 }
 
 const directCardWhatsAppUrl = computed(() => {
@@ -91,14 +137,19 @@ const directCardWhatsAppUrl = computed(() => {
 })
 
 function addAndClose() {
-  if (!props.product || isOutOfStock.value) return
+  if (!props.product || isOutOfStock.value || props.readonly) return
   cart.addItem(props.product, quantity.value, selectedVariant.value)
   emit('close')
 }
 
 function handleKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape' && props.product) {
+  if (!props.product) return
+  if (event.key === 'Escape') {
+    event.stopImmediatePropagation()
     emit('close')
+  } else if (gallerySlides.value.length > 1) {
+    if (event.key === 'ArrowRight') selectImage(activeImageIdx.value + 1)
+    if (event.key === 'ArrowLeft') selectImage(activeImageIdx.value - 1)
   }
 }
 
@@ -106,7 +157,11 @@ watch(
   () => props.product,
   async (current) => {
     if (typeof document !== 'undefined') {
-      document.body.style.overflow = current ? 'hidden' : ''
+      if (current) {
+        document.body.style.overflow = 'hidden'
+      } else if (!props.readonly && !cart.isOpen) {
+        document.body.style.overflow = ''
+      }
     }
 
     if (current) {
@@ -118,7 +173,13 @@ watch(
 
       const maxStock = Math.max(1, getAvailableStock(current, initialVariant) || 1)
       quantity.value = Math.min(maxStock, Math.max(1, props.initialQuantity || 1))
-      activeImageIdx.value = 0
+
+      const matchingSlideIdx = initialVariant
+        ? gallerySlides.value.findIndex(
+            (slide) => slide.variant?.colorSlug === initialVariant.colorSlug,
+          )
+        : 0
+      activeImageIdx.value = matchingSlideIdx >= 0 ? matchingSlideIdx : 0
       await nextTick()
       if (panelRef.value && !prefersReducedMotion()) {
         modalCtx?.revert()
@@ -142,15 +203,15 @@ watch(
 )
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('keydown', handleKeydown)
+  window.addEventListener('keydown', handleKeydown, true)
 }
 
 onUnmounted(() => {
   modalCtx?.revert()
   if (typeof window !== 'undefined') {
-    window.removeEventListener('keydown', handleKeydown)
+    window.removeEventListener('keydown', handleKeydown, true)
   }
-  if (typeof document !== 'undefined' && !cart.isOpen) {
+  if (typeof document !== 'undefined' && !props.readonly && !cart.isOpen) {
     document.body.style.overflow = ''
   }
 })
@@ -195,7 +256,7 @@ onUnmounted(() => {
             <div class="modal-media">
               <img :src="activeImageUrl" :alt="product.title" class="modal-media__img" />
 
-              <template v-if="productImages.length > 1">
+              <template v-if="gallerySlides.length > 1">
                 <button
                   type="button"
                   class="gallery-arrow gallery-arrow--prev"
@@ -213,27 +274,37 @@ onUnmounted(() => {
                   ›
                 </button>
                 <span class="gallery-counter tabular-nums">
-                  {{ activeImageIdx + 1 }} / {{ productImages.length }}
+                  {{ activeImageIdx + 1 }} / {{ gallerySlides.length }}
                 </span>
               </template>
             </div>
 
             <div
-              v-if="productImages.length > 1"
+              v-if="gallerySlides.length > 1"
               class="modal-thumbs"
               role="group"
               aria-label="Galería de fotos del producto"
             >
               <button
-                v-for="(imgUrl, idx) in productImages"
-                :key="`${imgUrl}-${idx}`"
+                v-for="(slide, idx) in gallerySlides"
+                :key="`${slide.url}-${slide.variant?.colorSlug ?? idx}`"
                 type="button"
                 class="modal-thumb"
                 :class="{ 'is-active': idx === activeImageIdx }"
-                :aria-label="`Ver foto ${idx + 1} de ${product.title}`"
+                :aria-label="
+                  slide.variant
+                    ? `Ver color ${slide.variant.colorName}`
+                    : `Ver foto ${idx + 1} de ${product.title}`
+                "
                 @click="selectImage(idx)"
               >
-                <img :src="imgUrl" :alt="`${product.title} miniatura ${idx + 1}`" />
+                <img :src="slide.url" :alt="`${product.title} miniatura ${idx + 1}`" />
+                <span
+                  v-if="slide.variant"
+                  class="modal-thumb__dot"
+                  :style="{ backgroundColor: slide.variant.colorHex }"
+                  aria-hidden="true"
+                ></span>
               </button>
             </div>
           </div>
@@ -318,76 +389,78 @@ onUnmounted(() => {
 
             <p class="modal-description">{{ product.fullDescription }}</p>
 
-            <div v-if="!isOutOfStock" class="modal-qty-row">
-              <span class="modal-qty-label">Cantidad</span>
-              <div class="qty-picker">
-                <button
-                  type="button"
-                  class="qty-picker__btn"
-                  aria-label="Disminuir cantidad"
-                  @click="quantity = Math.max(1, quantity - 1)"
-                >
-                  −
-                </button>
-                <span class="qty-picker__value tabular-nums">{{ quantity }}</span>
-                <button
-                  type="button"
-                  class="qty-picker__btn"
-                  :disabled="quantity >= activeStock"
-                  aria-label="Aumentar cantidad"
-                  @click="quantity = Math.min(activeStock, quantity + 1)"
-                >
-                  +
-                </button>
+            <template v-if="!readonly">
+              <div v-if="!isOutOfStock" class="modal-qty-row">
+                <span class="modal-qty-label">Cantidad</span>
+                <div class="qty-picker">
+                  <button
+                    type="button"
+                    class="qty-picker__btn"
+                    aria-label="Disminuir cantidad"
+                    @click="quantity = Math.max(1, quantity - 1)"
+                  >
+                    −
+                  </button>
+                  <span class="qty-picker__value tabular-nums">{{ quantity }}</span>
+                  <button
+                    type="button"
+                    class="qty-picker__btn"
+                    :disabled="quantity >= activeStock"
+                    aria-label="Aumentar cantidad"
+                    @click="quantity = Math.min(activeStock, quantity + 1)"
+                  >
+                    +
+                  </button>
+                </div>
               </div>
-            </div>
 
-            <div class="modal-actions">
-              <button
-                type="button"
-                class="modal-btn-primary"
-                :disabled="isOutOfStock"
-                @click="addAndClose"
-              >
-                <template v-if="isOutOfStock">
-                  {{
-                    selectedVariant
-                      ? `Agotado en ${selectedVariant.colorName}`
-                      : 'Producto agotado'
-                  }}
-                </template>
-                <template v-else>
-                  <span>Agregar al carrito</span>
-                  <span class="modal-btn-primary__dot" aria-hidden="true">·</span>
-                  <span class="tabular-nums">{{ formatPrice(effectivePrice * quantity) }}</span>
-                </template>
-              </button>
-
-              <a
-                v-if="!isOutOfStock"
-                :href="directCardWhatsAppUrl"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="modal-btn-whatsapp"
-              >
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
+              <div class="modal-actions">
+                <button
+                  type="button"
+                  class="modal-btn-primary"
+                  :disabled="isOutOfStock"
+                  @click="addAndClose"
                 >
-                  <path
-                    d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"
-                  />
-                </svg>
-                <span>Comprar solo este producto</span>
-              </a>
-            </div>
+                  <template v-if="isOutOfStock">
+                    {{
+                      selectedVariant
+                        ? `Agotado en ${selectedVariant.colorName}`
+                        : 'Producto agotado'
+                    }}
+                  </template>
+                  <template v-else>
+                    <span>Agregar al carrito</span>
+                    <span class="modal-btn-primary__dot" aria-hidden="true">·</span>
+                    <span class="tabular-nums">{{ formatPrice(effectivePrice * quantity) }}</span>
+                  </template>
+                </button>
+
+                <a
+                  v-if="!isOutOfStock"
+                  :href="directCardWhatsAppUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="modal-btn-whatsapp"
+                >
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"
+                    />
+                  </svg>
+                  <span>Comprar solo este producto</span>
+                </a>
+              </div>
+            </template>
           </div>
         </div>
       </div>
@@ -537,6 +610,7 @@ onUnmounted(() => {
 }
 
 .modal-thumb {
+  position: relative;
   width: 56px;
   height: 56px;
   border-radius: 10px;
@@ -547,6 +621,18 @@ onUnmounted(() => {
     opacity 0.18s ease,
     border-color 0.18s ease,
     transform 0.15s ease;
+}
+
+.modal-thumb__dot {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
 }
 
 .modal-thumb img {
